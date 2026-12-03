@@ -1,15 +1,17 @@
 # Slide MCP Documentation
 
-This directory contains various documentation for the Slide MCP Server project.
+The primary project documentation is the root [README.md](../README.md);
+AI coding assistants should start with [AGENTS.md](../AGENTS.md).
 
-## Documentation Files
+## Files
 
-- **CODE_SIGNING.md** - Instructions for code signing the application
-- **DOCS_TOOL_README.md** - Documentation for the docs tool functionality
-- **REPORTS_PERFORMANCE_ANALYSIS.md** - Performance analysis of the reports tool
-- **REPORTS_TOOL_README.md** - Documentation for the reports tool functionality
-- **TODO.md** - Project todo list and future improvements
-
-## Main Documentation
-
-The primary project documentation is in the root README.md file. 
+- **[SIGNING.md](SIGNING.md)** - macOS signing, notarization, and `.mcpb`
+  release pipeline. Required reading before touching release tooling.
+- **[CODE_SIGNING.md](CODE_SIGNING.md)** - Redirect to SIGNING.md.
+- **[MODERNIZATION_NOTES.md](MODERNIZATION_NOTES.md)** - Per-release migration
+  write-ups.
+- **[openapi.json](openapi.json)** - Cached Slide API spec. Refresh from
+  `https://api.slide.tech/openapi.json` when bumping the tracked API version.
+- **[help/](help/)** - Markdown served by `slide_help` and the `slide://`
+  resources (embedded into the binary at build time).
+- **[progress/](progress/)** - Current state and session journal for agents.
