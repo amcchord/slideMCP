@@ -64,6 +64,10 @@ func handlePromptWelcome(_ context.Context, _ mcp.GetPromptRequest) (*mcp.GetPro
 5. FALLBACK. "If you're not sure where to start, just say 'show me what you can do' and I'll call slide_help getting_started."
 
 Do not call any tools yet. The next user message will say what they actually want.`
+	if !slideConnected() {
+		body += "\n\nIMPORTANT: Slide is not connected yet (no API token is configured), so every tool except slide_help will fail. " +
+			"Lead the intro with how to connect, using these steps:\n\n" + notConnectedMessage()
+	}
 
 	return mcp.NewGetPromptResult(
 		"Welcome to the Slide MCP extension",

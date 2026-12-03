@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
-# Idempotently register the local Slide server with OpenAI Codex CLI/Desktop.
+# Register slide-mcp-server with OpenAI Codex (CLI, desktop app and IDE
+# extension share one MCP configuration). Thin wrapper around the built-in
+# setup wizard, so there is one code path:
+#
+#   slide-mcp-server setup --hosts codex --yes
+#
+# Usage:
+#   SLIDE_API_KEY=tk_... ./scripts/install-codex.sh [path/to/slide-mcp-server] [setup flags...]
+#
+# Without SLIDE_API_KEY, setup asks for the token (hidden input) when run in
+# a terminal. Safe to re-run after replacing the binary or rotating the token.
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-if ! command -v codex >/dev/null 2>&1; then
-    echo "ERROR: 'codex' CLI not found on PATH." >&2
-    exit 1
+BIN="$ROOT_DIR/build/slide-mcp-server"
+if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+    BIN="$1"
+    shift
 fi
-
-BIN="${1:-$ROOT_DIR/build/slide-mcp-server}"
 if [ ! -x "$BIN" ]; then
     echo "ERROR: $BIN is not executable. Run 'make build' first." >&2
     exit 1
 fi
-if [ -z "${SLIDE_API_KEY:-}" ]; then
-    echo "ERROR: SLIDE_API_KEY is not set." >&2
-    exit 1
-fi
 
-# Codex CLI and the desktop app share MCP configuration. Remove first so the
-# command is safe to re-run after replacing the binary or rotating the token.
-codex mcp remove slide >/dev/null 2>&1 || true
-codex mcp add slide --env "SLIDE_API_KEY=$SLIDE_API_KEY" -- "$BIN"
-
-echo "Registered 'slide' for Codex. Verify with: codex mcp get slide"
+exec "$BIN" setup --hosts codex --yes "$@"

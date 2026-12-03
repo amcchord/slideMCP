@@ -275,24 +275,32 @@ run:
 	go run .
 
 # -----------------------------------------------------------------------------
-# Local install helpers (for users not using the .mcpb path)
+# Local install helpers (for users not using the .mcpb path). All of them go
+# through `slide-mcp-server setup`, the one code path that registers Slide
+# with an app. Pass setup flags with SETUP_ARGS, e.g. SETUP_ARGS=--dry-run.
 # -----------------------------------------------------------------------------
 
 .PHONY: install
 install: build
 	sudo cp $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/
 
+# Interactive wizard: finds Claude Code / Codex / Cursor / VS Code / Windsurf
+# and connects every app you pick.
+.PHONY: setup
+setup: build
+	./$(BUILD_DIR)/$(BINARY_NAME) setup $(SETUP_ARGS)
+
 .PHONY: install-claude-code
 install-claude-code: build
-	./scripts/install-claude-code.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-claude-code.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 .PHONY: install-claude-desktop
 install-claude-desktop: build
-	./scripts/install-claude-desktop.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-claude-desktop.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 .PHONY: install-codex
 install-codex: build
-	./scripts/install-codex.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-codex.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 # -----------------------------------------------------------------------------
 # Release packaging
@@ -343,11 +351,13 @@ help:
 	@echo "  doctor-signing              Read-only check: keychain identity + notarytool profile"
 	@echo "  (first-time setup)          ./scripts/setup-signing.sh"
 	@echo ""
-	@echo "Local install helpers (non-.mcpb users):"
+	@echo "Local install helpers (non-.mcpb users; all run 'slide-mcp-server setup'):"
 	@echo "  install                       Copy binary to /usr/local/bin"
-	@echo "  install-claude-code           claude mcp add slide ..."
-	@echo "  install-claude-desktop        Merge into claude_desktop_config.json"
-	@echo "  install-codex                 codex mcp add slide ..."
+	@echo "  setup                         Interactive wizard: connect every app you pick"
+	@echo "  install-claude-code           setup --hosts claude-code --yes"
+	@echo "  install-claude-desktop        Show the one-click .mcpb install steps"
+	@echo "  install-codex                 setup --hosts codex --yes"
+	@echo "  (add SETUP_ARGS=--dry-run to preview any of them)"
 	@echo ""
 	@echo "Release:"
 	@echo "  release                Build and verify all assets + unsigned .mcpb"
