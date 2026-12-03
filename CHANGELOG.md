@@ -5,12 +5,36 @@
 ### Headline
 
 v5.2.0 brings the server from Slide API v1.27.0 to v1.53.0 (59 new
-endpoints) and fixes the results of a full end-to-end audit. The new
+endpoints), makes installation a one-line command with a guided setup,
+and fixes the results of a full end-to-end audit. The new
 `slide_saas` tool covers Slide SaaS Backup for Microsoft 365;
 hypervisors, NAS agents, client reports, billing, and the alert-type
 catalog land as operations on existing tools. A spec contract test now
 drives all 172 operations through the MCP server and checks every
 request against `docs/openapi.json`.
+
+### Easy install and first run
+
+- **One-line installers.** `curl -fsSL https://raw.githubusercontent.com/amcchord/slideMCP/main/install.sh | sh`
+  (macOS/Linux) and `irm https://raw.githubusercontent.com/amcchord/slideMCP/main/install.ps1 | iex`
+  (Windows) download the right release build, verify its SHA-256 against
+  `checksums.sha256`, install without admin rights, and start setup.
+  Re-running upgrades in place; `--uninstall` removes everything.
+- **`slide-mcp-server setup` wizard.** Asks for the token with hidden
+  input, checks it live (and says which areas it can't see), finds
+  Claude Code, Codex, Cursor, VS Code, and Windsurf, and connects the
+  ones you pick. JSON configs are backed up and merged without touching
+  other servers. Claude Desktop is pointed at the one-click `.mcpb`
+  rather than edited. `--yes`, `--hosts`, `--tools`, `--dry-run`, and
+  `--remove` support unattended installs and clean removal. Running the
+  binary with no token from a terminal (for example by double-clicking
+  it) opens the wizard.
+- **No-token first run no longer crashes.** Without a token the server
+  starts in setup-needed mode: `slide_help` explains how to connect and
+  every other tool replies with the exact steps for the user's app.
+- `make install-claude-code` / `install-codex` now run `setup`;
+  `make install-claude-desktop` no longer edits Claude Desktop's config
+  (use the `.mcpb`).
 
 ### New Slide API coverage (v1.27.0 -> v1.53.0)
 

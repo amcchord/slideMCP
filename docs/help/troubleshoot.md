@@ -1,5 +1,18 @@
 # Troubleshooting the Slide MCP extension
 
+## "Slide isn't connected yet"
+
+The server is running but has no Slide API token, so only `slide_help`
+works. Create a token in <https://console.slide.tech> under
+**My Settings -> API Tokens**, then:
+
+- **Claude Desktop:** Settings -> Extensions -> Slide Backup ->
+  Configure, paste the token, save, and toggle the extension off and on.
+- **Claude Code, Codex, Cursor, VS Code, Windsurf:** run
+  `slide-mcp-server setup` in a terminal, paste the token, and restart
+  the app.
+- **Any other app:** set `SLIDE_API_KEY` in the app's MCP server config.
+
 ## "Your Slide API token is invalid or expired" (HTTP 401)
 
 Slide answers `401 err_unauthorized` when the token is invalid, revoked,
@@ -18,12 +31,14 @@ To create a new token:
    `read-only`; add the create / write permissions for the operations you
    use in `safe`; add the delete permissions as well for `full`.
 4. In Claude Desktop, open **Settings -> Extensions -> Slide Backup**
-   and paste the new token.
-5. Restart the extension (toggle it off and on).
+   and paste the new token, then restart the extension (toggle it off
+   and on). In Claude Code, Codex, Cursor, VS Code, or Windsurf, run
+   `slide-mcp-server setup` and paste the new token; it updates every
+   app you pick.
 
-The token is stored by Claude Desktop and only forwarded to the
-slide-mcp-server process at launch. It is never written into any
-project file.
+The token is stored only in your AI app's own settings and forwarded
+to the slide-mcp-server process at launch. It is never written into
+any project file.
 
 ## "The API token ... was not granted the `x:y` permission" (HTTP 403)
 
