@@ -182,9 +182,38 @@ func isReadOnlyTool(toolName string) bool {
 	return false
 }
 
+// readOperationNames are the operation names that only read, in every tool
+// that uses them (slide_saas has its own vocabulary in tools_saas.go).
+// TestOperationClassificationHasNoDeadEntries keeps this list free of
+// names no tool exposes.
+var readOperationNames = map[string]bool{
+	"list": true, "get": true, "browse": true, "search": true, "versions": true,
+	"recent": true, "actions": true, "resources": true,
+	"list_users": true, "get_user": true, "get_user_avatar": true,
+	"list_accounts": true, "get_account": true,
+	"list_services": true, "list_vlans": true, "get_vlan": true,
+	"get_network": true, "list_networks": true,
+	"get_service_verification": true,
+	"recent_for_agent":         true, "status_for_client": true, "status_for_device": true,
+	"inventory": true, "health": true, "for_client": true, "for_device": true,
+	"list_restores": true, "get_restore": true, "list_pushes": true, "get_push_status": true,
+	"list_vms": true, "get_vm": true, "get_rdp_bookmark": true,
+	"list_images": true, "get_image": true, "browse_image": true,
+	"list_deleted": true,
+	"triage":       true,
+	// v1.53.0: client reports (slide_clients), billing (slide_admin;
+	// *_pdf saves a local file but never mutates Slide state), and the
+	// alert type catalog (slide_alerts)
+	"list_reports": true, "get_report": true, "get_report_schedule": true,
+	"list_invoices": true, "get_invoice_pdf": true, "list_credit_memos": true, "get_credit_memo_pdf": true,
+	"list_quotes": true, "get_quote_pdf": true, "list_subscriptions": true,
+	"list_types": true, "get_type": true,
+	// slide_agents v1.53.0 hypervisor reads
+	"list_hypervisors": true, "get_hypervisor": true, "list_hypervisor_capable_agents": true,
+	"list_hypervisor_vms": true, "get_hypervisor_vm": true,
+}
+
 // isReadOperation returns true if (tool, op) is a read.
-//
-//nolint:gocyclo
 func isReadOperation(toolName, op string) bool {
 	// slide_help is read-only end-to-end: every operation serves baked-in
 	// content or non-mutating capability metadata.
@@ -195,73 +224,24 @@ func isReadOperation(toolName, op string) bool {
 	if toolName == "slide_saas" {
 		return isSaasReadOperation(op)
 	}
-	switch op {
-	case "list", "get", "browse", "search", "versions",
-		"recent", "actions", "resources",
-		"list_users", "get_user", "get_user_avatar",
-		"list_accounts", "get_account",
-		"list_clients", "get_client",
-		"list_services", "list_vlans", "get_vlan",
-		"get_network", "list_networks",
-		"get_service_verification",
-		"recent_for_agent", "status_for_client", "status_for_device",
-		"inventory", "health", "for_client", "for_device",
-		"list_restores", "get_restore", "list_pushes", "get_push_status",
-		"list_vms", "get_vm", "get_rdp_bookmark",
-		"list_images", "get_image", "browse_image",
-		"list_deleted",
-		"triage",
-		// v1.53.0: client reports (slide_clients), billing (slide_admin;
-		// *_pdf saves a local file but never mutates Slide state), and the
-		// alert type catalog (slide_alerts)
-		"list_reports", "get_report", "get_report_schedule",
-		"list_invoices", "get_invoice_pdf", "list_credit_memos", "get_credit_memo_pdf",
-		"list_quotes", "get_quote_pdf", "list_subscriptions",
-		"list_types", "get_type",
-		// slide_agents v1.53.0 hypervisor reads
-		"list_hypervisors", "get_hypervisor", "list_hypervisor_capable_agents",
-		"list_hypervisor_vms", "get_hypervisor_vm",
-		// slide_help operations
-		"getting_started", "examples", "glossary", "troubleshoot",
-		"list_prompts", "list_resources", "what_can_you_do", "debug":
-		return true
-	}
-	return false
+	return readOperationNames[op]
+}
+
+// destructiveOperations lists, per tool, the ops that delete, power-cycle,
+// or otherwise irreversibly mutate. These are blocked outside `full` mode.
+// TestOperationClassificationHasNoDeadEntries checks every entry exists.
+var destructiveOperations = map[string]map[string]bool{
+	"slide_devices": {"poweroff": true, "reboot": true, "delete_vlan": true},
+	"slide_agents":  {"delete_passphrase": true},
+	"slide_clients": {"delete": true, "delete_report": true, "delete_report_schedule": true},
+	"slide_recovery": {"delete_vm": true, "delete_image": true, "delete_network": true,
+		"delete_ipsec": true, "delete_port_forward": true, "delete_wg_peer": true},
+	// File restore deletion is destructive.
+	"slide_files": {"delete_restore": true},
 }
 
 // isDestructiveOperation returns true for ops that delete, power-cycle, or
 // otherwise irreversibly mutate. These are blocked outside `full` mode.
 func isDestructiveOperation(toolName, op string) bool {
-	switch toolName {
-	case "slide_devices":
-		switch op {
-		case "poweroff", "reboot", "delete_vlan":
-			return true
-		}
-	case "slide_agents":
-		if op == "delete" || op == "delete_passphrase" {
-			return true
-		}
-	case "slide_clients":
-		switch op {
-		case "delete", "delete_report", "delete_report_schedule":
-			return true
-		}
-	case "slide_recovery":
-		switch op {
-		case "delete_vm", "delete_image", "delete_network",
-			"delete_ipsec", "delete_port_forward", "delete_wg_peer":
-			return true
-		}
-	case "slide_files":
-		// File restore deletion is destructive.
-		if op == "delete_restore" {
-			return true
-		}
-	case "slide_snapshots":
-		if op == "delete" {
-			return true
-		}
-	}
-	return false
+	return destructiveOperations[toolName][op]
 }

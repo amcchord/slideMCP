@@ -1716,7 +1716,7 @@ func deleteAgentPassphrase(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Passphrase deleted successfully", nil
+	return deletedResponse(args, "agent_id", "agent_passphrase_id")
 }
 
 // Backup API functions
@@ -2113,7 +2113,7 @@ func deleteFileRestore(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "File restore deleted successfully", nil
+	return deletedResponse(args, "file_restore_id")
 }
 
 func browseFileRestore(args map[string]interface{}) (string, error) {
@@ -2499,7 +2499,7 @@ func deleteImageExport(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Image export deleted successfully", nil
+	return deletedResponse(args, "image_export_id")
 }
 
 func browseImageExport(args map[string]interface{}) (string, error) {
@@ -2636,9 +2636,9 @@ func listVirtualMachines(args map[string]interface{}) (string, error) {
 			"presentation_guidance":  "Virtual machines created from snapshots for testing or disaster recovery.",
 			"workflow_guidance":      "VMs can be started/stopped and accessed via VNC. Great for testing backups before full restore.",
 			"console_access":         vncConsoleGuidance,
-			"network_configuration":  "When creating new VMs, always use network_type: 'network-nat-shared' for most use cases. This provides NAT networking with internet access.",
-			"network_type_reference": "Valid network_type values: 'network-nat-shared' (recommended), 'network-nat-isolated', 'bridge', 'network-id'",
-			"network_dependencies":   "IMPORTANT: If you need to create a VM with network_type: 'network-id', you MUST create the custom network first using slide_create_network before creating the VM. Built-in network types do not require pre-existing networks.",
+			"network_configuration":  "When creating new VMs (slide_recovery boot_vm), network_type 'network-nat-shared' (NAT with internet access) suits most cases.",
+			"network_type_reference": "Valid network_type values: 'network-none', 'network-nat-shared' (recommended), 'network-nat-isolated', 'network-hostonly', 'bridge', 'network-id' (needs network_source).",
+			"network_dependencies":   "IMPORTANT: For network_type 'network-id', create the DR network first (slide_recovery create_network) and pass its network_id as network_source. Built-in network types do not require pre-existing networks.",
 			"network_clarification":  "IMPORTANT: If networks allready exist ask the user for clarification if they want the VM to be connected to the network. They don't specify at creation time okay to just go with network-nat-shared",
 			"deployment_awareness":   "Each VM's device_id indicates where it's running. When referencing VMs to users, be aware that some may be running locally on their devices while others may be running in the cloud, depending on which device_id was used during creation.",
 		},
@@ -2804,15 +2804,15 @@ func createVirtualMachine(args map[string]interface{}) (string, error) {
 		"_metadata": map[string]interface{}{
 			"primary_identifier":       "virt_id",
 			"presentation_guidance":    "When referring to the virtual machine, use the virt_id as the primary identifier. Virtual machine IDs are internal identifiers not commonly used by humans.",
-			"next_steps":               "Now that you've created a virtual machine, you can control it using slide_update_virtual_machine to change its state (running, stopped, paused) or update resources.",
-			"resource_guidance":        "For optimal performance, 8192MB of RAM is recommended for most VMs. You can adjust this as needed using slide_update_virtual_machine.",
+			"vm_control":               "Control the VM with slide_recovery update_vm (state running/stopped/paused, cpu_count, memory_in_mb, network, expires_at).",
+			"resource_guidance":        "For optimal performance, 8192MB of RAM is recommended for most VMs. Adjust it with slide_recovery update_vm.",
 			"console_access":           vncConsoleGuidance,
-			"network_configuration":    "When creating VMs, easiest to use network_type: 'network-nat-shared' for most use cases. This provides NAT networking with internet access.",
-			"network_type_options":     "Valid network_type values: 'network-nat-shared' (recommended default), 'network-nat-isolated' (no internet), 'bridge' (direct LAN access), 'network-id' (connect to specific network)",
+			"network_configuration":    "network_type 'network-nat-shared' (NAT with internet access) suits most cases.",
+			"network_type_options":     "Valid network_type values: 'network-none' (no networking), 'network-nat-shared' (recommended default), 'network-nat-isolated' (NAT, no internet), 'network-hostonly', 'bridge' (direct LAN access), 'network-id' (a DR network, passed as network_source)",
 			"network_best_practices":   "Always specify network_type explicitly. Use 'network-nat-shared' unless you have specific requirements for isolation or LAN bridging. The network_model should typically be 'virtio' for best performance.",
-			"network_dependencies":     "IMPORTANT: If using network_type: 'network-id', you MUST create the custom network first using slide_create_network before creating the VM. The network_source field should reference an existing network_id. Built-in network types ('network-nat-shared', 'network-nat-isolated', 'bridge') do not require pre-existing networks.",
+			"network_dependencies":     "IMPORTANT: For network_type 'network-id', create the DR network first (slide_recovery create_network) and pass its network_id as network_source. Built-in network types do not require pre-existing networks.",
 			"network_clarification":    "IMPORTANT: If the user hasn't specified their networking requirements clearly, ask for clarification about whether they need internet access, LAN connectivity, or custom network isolation before choosing network_type. Don't assume their networking needs.",
-			"client_id_matching":       "CRITICAL: When using network_type: 'network-id', the VM's client_id MUST match the network's client_id. A network with client_id '' (empty string) can only be used with VMs that also have client_id ''. A network with a specific client_id can only be used with VMs that have the same client_id. Always verify client ID compatibility before creating VMs with custom networks.",
+			"client_id_matching":       "CRITICAL: With network_type 'network-id', the DR network's client_id must match the client of the protected system being booted (a network with client_id '' only serves systems with no client). Verify this before booting into a DR network.",
 			"deployment_location":      "IMPORTANT: Always inform the user whether this VM was deployed locally or in the cloud. Check if the device_id used matches the original agent's device (local) or is a different device from the snapshot locations (cloud). Users need to know where their VM is running.",
 			"deployment_communication": "When presenting VM creation results to users, clearly state: 'Your virtual machine has been created and will run [locally on your device / in the cloud]' based on the device_id selection.",
 		},
@@ -2928,7 +2928,7 @@ func deleteVirtualMachine(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Virtual machine deleted successfully", nil
+	return deletedResponse(args, "virt_id")
 }
 
 func generateRDPBookmark(args map[string]interface{}) (string, error) {
@@ -3574,7 +3574,7 @@ func deleteClient(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Client deleted successfully", nil
+	return deletedResponse(args, "client_id")
 }
 
 // Network API functions
@@ -3676,7 +3676,7 @@ func listNetworks(args map[string]interface{}) (string, error) {
 			"presentation_guidance":  "Networks enable disaster recovery and isolated networking for virtual machines.",
 			"workflow_guidance":      "Networks can be standard (isolated) or bridge-lan (connected to device LAN). Virtual machines can be connected to networks.",
 			"wireguard_guidance":     "Networks with WireGuard enabled will have WG peers that include ready-to-use configuration files in the _wireguard_config field.",
-			"creation_guidance":      "When creating new networks with slide_create_network, ask users for clarification about configuration details rather than guessing. Key areas that often need clarification: network type (standard vs bridge-lan), bridge device selection, IP address ranges, DHCP configuration, internet access requirements, and WireGuard VPN needs.",
+			"creation_guidance":      "When creating new networks with slide_recovery create_network, ask users for clarification about configuration details rather than guessing. Key areas that often need clarification: network type (standard vs bridge-lan), bridge device selection, IP address ranges, DHCP configuration, internet access requirements, and WireGuard VPN needs.",
 			"clarification_guidance": "IMPORTANT: Network configuration errors can cause serious connectivity issues. Always ask users to specify their requirements clearly before creating networks. Don't assume default values for critical settings like network type, IP addressing, or bridge device selection.",
 			"client_id_matching":     "CRITICAL: When working with networks, agents and VMs assigned to the network MUST be part of the same client as the network. A network with client_id '' (empty string) can only be used with VMs that also have client_id ''. A network with a specific client_id can only be used with VMs that have the same client_id. Mismatched client IDs will cause network assignment failures.",
 		},
@@ -3885,7 +3885,7 @@ func createNetwork(args map[string]interface{}) (string, error) {
 			"presentation_guidance":  "Network created successfully. You can now connect virtual machines to this network or configure additional services.",
 			"next_steps":             "You can now create virtual machines using this network_id with network_type: 'network-id' and network_source: '" + result.NetworkID + "'",
 			"router_prefix_guidance": "The router_prefix is the IP address of the router that will be used to connect to the network. It should NOT be the same as the network address (the first IP in the subnet). For example, use '192.168.1.1/24' not '192.168.1.0/24'.",
-			"wireguard_guidance":     "If WireGuard is enabled, you can create WG peers to allow VPN access to this network using slide_create_network_wg_peer.",
+			"wireguard_guidance":     "If WireGuard is enabled, add VPN peers with slide_recovery create_wg_peer network_id=" + result.NetworkID + ".",
 			"client_id_constraint":   "CRITICAL: This network can only be used with VMs and agents that have the same client_id. If this network has client_id '" + fmt.Sprintf("%v", result.ClientID) + "', then any VMs using network_type: 'network-id' with this network MUST also have the same client_id. Empty string client_id can only work with other empty string client_ids.",
 			"clarification_guidance": "IMPORTANT: When creating networks, if you are unsure about any configuration details (network type, bridge device selection, DHCP settings, IP addressing, WireGuard configuration, etc.), it is always better to ask the user for clarification rather than guessing. Network configuration mistakes can cause connectivity issues that are difficult to troubleshoot.",
 		},
@@ -3932,9 +3932,10 @@ func updateNetwork(args map[string]interface{}) (string, error) {
 
 	payload := make(map[string]interface{})
 
-	// Add optional parameters
-	if bridgeDeviceID, ok := args["bridge_device_id"]; ok {
-		payload["bridge_device_id"] = bridgeDeviceID
+	// The bridged device is fixed at creation (PATCH /v1/network has no
+	// bridge_device_id); refuse rather than silently dropping it.
+	if v, ok := args["bridge_device_id"].(string); ok && v != "" {
+		return "", fmt.Errorf("bridge_device_id cannot be changed on an existing DR network; create a new bridge-lan network with create_network instead")
 	}
 	if clientID, ok := args["client_id"]; ok {
 		payload["client_id"] = clientID
@@ -4086,7 +4087,7 @@ func deleteNetwork(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network deleted successfully", nil
+	return deletedResponse(args, "network_id")
 }
 
 // Network IPsec Connection functions
@@ -4241,7 +4242,7 @@ func deleteNetworkIPSecConn(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network IPsec connection deleted successfully", nil
+	return deletedResponse(args, "network_id", "ipsec_id")
 }
 
 // Network Port Forward functions
@@ -4347,7 +4348,7 @@ func deleteNetworkPortForward(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network port forward deleted successfully", nil
+	return deletedResponse(args, "network_id", "port_forward_id")
 }
 
 // Network WireGuard Peer functions
@@ -4413,21 +4414,7 @@ func createNetworkWGPeer(args map[string]interface{}) (string, error) {
 		},
 	}
 
-	// Get network details to retrieve server public key
-	networkEndpoint := fmt.Sprintf("/v1/network/%s", networkID)
-	networkData, err := makeAPIRequest("GET", networkEndpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to get network details: %w", err)
-	}
-
-	var network Network
-	if err := json.Unmarshal(networkData, &network); err != nil {
-		return "", fmt.Errorf("failed to parse network response: %w", err)
-	}
-
-	// Generate WireGuard config with actual server public key
-	wireguardConfig := generateWireGuardConfig(result, network.WGPublicKey, network.WGPrefix)
-	enhancedResult["_wireguard_config"] = wireguardConfig
+	attachWireGuardConfig(enhancedResult, result, networkID)
 
 	jsonData, err := json.MarshalIndent(enhancedResult, "", "  ")
 	if err != nil {
@@ -4500,21 +4487,7 @@ func updateNetworkWGPeer(args map[string]interface{}) (string, error) {
 		},
 	}
 
-	// Get network details to retrieve server public key
-	networkEndpoint := fmt.Sprintf("/v1/network/%s", networkID)
-	networkData, err := makeAPIRequest("GET", networkEndpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to get network details: %w", err)
-	}
-
-	var network Network
-	if err := json.Unmarshal(networkData, &network); err != nil {
-		return "", fmt.Errorf("failed to parse network response: %w", err)
-	}
-
-	// Generate WireGuard config with actual server public key
-	wireguardConfig := generateWireGuardConfig(result, network.WGPublicKey, network.WGPrefix)
-	enhancedResult["_wireguard_config"] = wireguardConfig
+	attachWireGuardConfig(enhancedResult, result, networkID)
 
 	jsonData, err := json.MarshalIndent(enhancedResult, "", "  ")
 	if err != nil {
@@ -4522,6 +4495,27 @@ func updateNetworkWGPeer(args map[string]interface{}) (string, error) {
 	}
 
 	return string(jsonData), nil
+}
+
+// attachWireGuardConfig adds a ready-to-use `_wireguard_config` to a WG
+// peer create/update response. It needs the network's server public key, so
+// it re-reads the network; the peer write has already succeeded at that
+// point (and a create's wg_private_key is shown only once), so a failed
+// follow-up read becomes a `warning` on the response instead of an error
+// that would hide the peer and invite a duplicate retry.
+func attachWireGuardConfig(enhancedResult map[string]interface{}, peer NetworkWGPeer, networkID string) {
+	networkData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/network/%s", networkID), nil)
+	var network Network
+	if err == nil {
+		err = json.Unmarshal(networkData, &network)
+	}
+	if err != nil {
+		enhancedResult["warning"] = "The WireGuard peer was saved, but reading the DR network to build _wireguard_config failed (" + err.Error() + "). " +
+			"Do not retry the peer operation. Keep wg_private_key from this response (Slide shows it only once), then call " +
+			"slide_recovery operation=get_network network_id=" + networkID + " for the server's wg_public_key and wg_prefix to assemble the config."
+		return
+	}
+	enhancedResult["_wireguard_config"] = generateWireGuardConfig(peer, network.WGPublicKey, network.WGPrefix)
 }
 
 func deleteNetworkWGPeer(args map[string]interface{}) (string, error) {
@@ -4534,11 +4528,11 @@ func deleteNetworkWGPeer(args map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("wg_peer_id is required")
 	}
 
-	endpoint := fmt.Sprintf("/v1/network/%s/wg_peer/%s", networkID, wgPeerID)
+	endpoint := fmt.Sprintf("/v1/network/%s/wg-peer/%s", networkID, wgPeerID)
 	_, err := makeAPIRequest("DELETE", endpoint, nil)
 	if err != nil {
 		return "", err
 	}
 
-	return "WireGuard peer deleted successfully", nil
+	return deletedResponse(args, "network_id", "wg_peer_id")
 }

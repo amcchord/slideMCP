@@ -69,7 +69,7 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 		case "for_device":
 			return []string{
 				"Call slide_backups operation=status_for_device device_id=" + get("device_id") + " for per-agent backup status on this device.",
-				"slide_snapshots operation=list device_id=" + get("device_id") + " for recent snapshots.",
+				"For restore points, call slide_snapshots operation=recent_for_agent agent_id=<an agent on this device>.",
 			}
 		}
 	case "slide_agents":

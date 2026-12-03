@@ -5,7 +5,7 @@ func handleAgentsTool(args map[string]interface{}) (string, error) {
 	agentRes := ResolutionSpec{IDKey: "agent_id", Kind: "agent"}
 	deviceRes := ResolutionSpec{IDKey: "device_id", Kind: "device"}
 	hypervisorRes := ResolutionSpec{IDKey: "hypervisor_id", Kind: "hypervisor"}
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_agents", ToolOperations{
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_agents", shapeOperations(ToolOperations{
 		// Core CRUD (kept stable from v2.x)
 		"list":              listAgents,
 		"get":               getAgent,
@@ -41,7 +41,7 @@ func handleAgentsTool(args map[string]interface{}) (string, error) {
 		"list_hypervisor_vms":            handleListHypervisorVMs,
 		"get_hypervisor_vm":              handleGetHypervisorVM,
 		"protect_vm":                     handleProtectHypervisorVM,
-	}, map[string]ResolutionSpec{
+	}), map[string]ResolutionSpec{
 		// Operations that take agent_id resolve an agent.
 		"get":                    agentRes,
 		"update":                 agentRes,
@@ -98,23 +98,19 @@ var agentOperationEnums = []string{
 func getAgentsToolInfo() ToolInfo {
 	return ToolInfo{
 		Name: "slide_agents",
-		Description: "Slide MCP - manage backup agents installed on protected systems (servers, endpoints, laptops). " +
+		Description: "Slide MCP - manage backup agents on protected systems (servers, endpoints, laptops), Hyper-V hypervisors and NAS shares. " +
 			"REACH FOR THIS whenever the user mentions a Slide agent, 'the agent on <server>', 'pause backups on X', " +
 			"'resume backups', 'backup schedule', 'retention policy', 'pair a new agent', 'Bob's laptop', " +
-			"'protected system' settings, agent-level alert configuration, VSS writers, Windows service verification, " +
-			"workstation vs server mode, Hyper-V / hypervisor / agentless VM protection, or NAS backup of an SMB share. " +
-			"Operations: list, get, create, pair, update, add_passphrase, delete_passphrase, " +
-			"plus v1.27.0 additions: list_services, update_services (Windows service verification), " +
-			"set_schedule / clear_schedule, pause_backups / resume_backups, set_retention, set_restore_defaults, " +
-			"set_volumes, set_file_index_enabled, set_timezone, set_comments, update_alert_config (per-agent alert pause/resume). " +
-			"v1.53.0: list filters by agent_type (windows/linux/nas); update also sets agent_mode (server/workstation), workstation " +
-			"backup_interval_minutes + alert thresholds, client_id (move to another client) and NAS share settings; " +
-			"create_nas (NAS backup of an SMB share; the Slide tests the SMB credentials first); reset_services (service verification back to Slide defaults); " +
-			"Hyper-V hypervisors for agentless VM protection: list_hypervisor_capable_agents, connect_hypervisor, list_hypervisors, " +
-			"get_hypervisor, update_hypervisor, list_hypervisor_vms, get_hypervisor_vm, protect_vm. " +
+			"'protected system' settings, agent alert settings, VSS writers, Windows service verification, " +
+			"workstation vs server mode, Hyper-V / agentless VM protection, or NAS backup of an SMB share. " +
+			"Operations: list (agent_type filter), get, create / pair, update (name, client, agent_mode, workstation interval and alert thresholds, NAS share, VSS writers, unseal), " +
+			"add_passphrase / delete_passphrase, list_services / update_services / reset_services (service verification), " +
+			"set_schedule / clear_schedule, pause_backups / resume_backups, set_retention, set_restore_defaults, set_volumes, " +
+			"set_file_index_enabled, set_timezone, set_comments, update_alert_config (pause/resume one alert type), " +
+			"create_nas (the Slide tests the SMB credentials first); hypervisors: list_hypervisor_capable_agents, connect_hypervisor, " +
+			"list_hypervisors, get_hypervisor, update_hypervisor, list_hypervisor_vms, get_hypervisor_vm, protect_vm. " +
 			"protect_vm, create_nas, and connect_hypervisor/update_hypervisor with auto_protect=true create billable protected systems - confirm with the user first. " +
-			"Single-agent operations accept agent_id OR name_hint (resolves a hostname or display name to the agent_id server-side); " +
-			"name_hint resolves a device for create/pair/create_nas and a hypervisor display name for hypervisor operations.",
+			"name_hint can replace an agent_id, the device_id of create/pair/create_nas, or a hypervisor_id.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -126,11 +122,14 @@ func getAgentsToolInfo() ToolInfo {
 				// list
 				"limit": map[string]interface{}{
 					"type":        "number",
-					"description": "Number of results per page (max 50) - used with 'list' operation",
+					"description": "Number of results per page (max 50) - used with list operations",
+					"minimum":     1,
+					"maximum":     50,
 				},
 				"offset": map[string]interface{}{
 					"type":        "number",
-					"description": "Pagination offset - used with 'list' operation",
+					"description": "Pagination offset - used with list operations",
+					"minimum":     0,
 				},
 				"device_id": map[string]interface{}{
 					"type":        "string",
@@ -142,7 +141,7 @@ func getAgentsToolInfo() ToolInfo {
 				},
 				"name_hint": map[string]interface{}{
 					"type":        "string",
-					"description": "Alternative to an explicit ID: a hostname or display name (case-insensitive substring match). Resolves to an agent for single-agent operations and connect_hypervisor (the Hyper-V host's agent), to a device for `create`, `pair` and `create_nas`, and to a hypervisor for get_hypervisor / update_hypervisor / list_hypervisor_vms / get_hypervisor_vm / protect_vm.",
+					"description": "Alternative to an explicit ID: a hostname or display name (case-insensitive). Reads accept a prefix/substring; operations that change something need an exact name or an explicit *_id. Resolves to an agent for single-agent operations and connect_hypervisor (the Hyper-V host's agent), to a device for `create`, `pair` and `create_nas`, and to a hypervisor for get_hypervisor / update_hypervisor / list_hypervisor_vms / get_hypervisor_vm / protect_vm.",
 				},
 				"agent_type": map[string]interface{}{
 					"type":        "string",
@@ -283,6 +282,7 @@ func getAgentsToolInfo() ToolInfo {
 				"memory_mb": map[string]interface{}{
 					"type":        "number",
 					"description": "Default memory in MB for restores - used with 'set_restore_defaults'.",
+					"enum":        []int{4096, 6144, 8192, 12288, 16384, 24576, 28672, 32768, 49152, 65536, 98304, 131072, 163840, 196608, 229376, 262144},
 				},
 				"disk_bus": map[string]interface{}{
 					"type":        "string",
@@ -415,118 +415,41 @@ func getAgentsToolInfo() ToolInfo {
 				},
 				"format": map[string]interface{}{
 					"type":        "string",
-					"description": "Response density for v1.53.0 operations (create_nas, reset_services, hypervisor operations): `compact` (default), `detailed` (indented), `summary` (one-line entries for lists).",
+					"description": "Response density: `compact` (one line), `detailed` (indented), `summary` (one-line entries for hypervisor lists; elsewhere same as compact).",
 					"enum":        []string{"summary", "compact", "detailed"},
+				},
+				"fields": map[string]interface{}{
+					"type":        "string",
+					"description": "Comma-separated field projection, e.g. `agent_id,hostname,last_seen_at`. Applies to each entry in lists or to the response object itself.",
 				},
 				"hints": map[string]interface{}{
 					"type":        "string",
-					"description": "Set to `off` to suppress the `next_steps` array appended to v1.53.0 operation responses.",
+					"description": "Set to `off` to suppress the `next_steps` array appended to responses.",
 					"enum":        []string{"on", "off"},
 				},
 			},
 			"required": []string{"operation"},
 			"allOf": []map[string]interface{}{
-				{"if": ifOp("get"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("create"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						req("display_name"),
-						reqEither("device_id", "name_hint"),
-					},
-				}},
-				{"if": ifOp("pair"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						req("pair_code"),
-						reqEither("device_id", "name_hint"),
-					},
-				}},
-				{"if": ifOp("update"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("add_passphrase"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("passphrase_name", "passphrase"),
-					},
-				}},
-				{"if": ifOp("delete_passphrase"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("agent_passphrase_id", "passphrase"),
-					},
-				}},
+				{"if": ifOps("get", "update", "list_services", "clear_schedule", "pause_backups", "resume_backups",
+					"set_restore_defaults", "set_volumes", "reset_services", "connect_hypervisor"), "then": reqEither("agent_id", "name_hint")},
+				{"if": ifOps("get_hypervisor", "update_hypervisor", "list_hypervisor_vms"), "then": reqEither("hypervisor_id", "name_hint")},
+				{"if": ifOp("create"), "then": withReq(reqEither("device_id", "name_hint"), "display_name")},
+				{"if": ifOp("pair"), "then": withReq(reqEither("device_id", "name_hint"), "pair_code")},
+				{"if": ifOp("add_passphrase"), "then": withReq(reqEither("agent_id", "name_hint"), "passphrase_name", "passphrase")},
+				{"if": ifOp("delete_passphrase"), "then": withReq(reqEither("agent_id", "name_hint"), "agent_passphrase_id", "passphrase")},
 
-				// v1.27.0
-				{"if": ifOp("list_services"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("update_services"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("services"),
-					},
-				}},
-				{"if": ifOp("set_schedule"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("interval_in_minutes", "start_hour", "end_hour", "days"),
-					},
-				}},
-				{"if": ifOp("clear_schedule"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("pause_backups"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("resume_backups"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("set_retention"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("retention_policy_name", "retention_policy_max_age_months"),
-					},
-				}},
-				{"if": ifOp("set_restore_defaults"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("set_volumes"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("set_file_index_enabled"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("file_index_enabled"),
-					},
-				}},
-				{"if": ifOp("set_timezone"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("timezone"),
-					},
-				}},
-				{"if": ifOp("set_comments"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("comments"),
-					},
-				}},
-				{"if": ifOp("update_alert_config"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("agent_id", "name_hint"),
-						req("alert_type"),
-					},
-				}},
+				{"if": ifOp("update_services"), "then": withReq(reqEither("agent_id", "name_hint"), "services")},
+				{"if": ifOp("set_schedule"), "then": withReq(reqEither("agent_id", "name_hint"), "interval_in_minutes", "start_hour", "end_hour", "days")},
+				{"if": ifOp("set_retention"), "then": withReq(reqEither("agent_id", "name_hint"), "retention_policy_name", "retention_policy_max_age_months")},
+				{"if": ifOp("set_file_index_enabled"), "then": withReq(reqEither("agent_id", "name_hint"), "file_index_enabled")},
+				{"if": ifOp("set_timezone"), "then": withReq(reqEither("agent_id", "name_hint"), "timezone")},
+				{"if": ifOp("set_comments"), "then": withReq(reqEither("agent_id", "name_hint"), "comments")},
+				{"if": ifOp("update_alert_config"), "then": withReq(reqEither("agent_id", "name_hint"), "alert_type")},
 
 				// v1.53.0
-				{"if": ifOp("create_nas"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("device_id", "name_hint"),
-						req("display_name", "nas_unc_path", "timezone"),
-					},
-				}},
-				{"if": ifOp("reset_services"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("connect_hypervisor"), "then": reqEither("agent_id", "name_hint")},
-				{"if": ifOp("get_hypervisor"), "then": reqEither("hypervisor_id", "name_hint")},
-				{"if": ifOp("update_hypervisor"), "then": reqEither("hypervisor_id", "name_hint")},
-				{"if": ifOp("list_hypervisor_vms"), "then": reqEither("hypervisor_id", "name_hint")},
-				{"if": ifOp("get_hypervisor_vm"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("hypervisor_id", "name_hint"),
-						req("vm_id"),
-					},
-				}},
-				{"if": ifOp("protect_vm"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("hypervisor_id", "name_hint"),
-						req("vm_id"),
-					},
-				}},
+				{"if": ifOp("create_nas"), "then": withReq(reqEither("device_id", "name_hint"), "display_name", "nas_unc_path", "timezone")},
+				{"if": ifOp("get_hypervisor_vm"), "then": withReq(reqEither("hypervisor_id", "name_hint"), "vm_id")},
+				{"if": ifOp("protect_vm"), "then": withReq(reqEither("hypervisor_id", "name_hint"), "vm_id")},
 			},
 		},
 	}
@@ -541,8 +464,28 @@ func ifOp(op string) map[string]interface{} {
 	}
 }
 
+// ifOps matches any of several operations that share one requirement, so
+// the schema states it once instead of once per operation.
+func ifOps(ops ...string) map[string]interface{} {
+	return map[string]interface{}{
+		"properties": map[string]interface{}{
+			"operation": map[string]interface{}{"enum": ops},
+		},
+	}
+}
+
 func req(fields ...string) map[string]interface{} {
 	return map[string]interface{}{"required": fields}
+}
+
+// withReq adds required fields to a reqEither block, so "one of these IDs
+// plus these fields" is a single schema object instead of a nested allOf.
+func withReq(either map[string]interface{}, fields ...string) map[string]interface{} {
+	out := map[string]interface{}{"required": fields}
+	for k, v := range either {
+		out[k] = v
+	}
+	return out
 }
 
 // reqEither expresses "this operation needs at least one of the listed
