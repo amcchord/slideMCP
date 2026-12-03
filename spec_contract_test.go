@@ -347,9 +347,7 @@ func (f *specFakeAPI) snapshot() ([]specRecorded, []string, []string) {
 // A matching violation is logged instead of failing; when the fix merges the
 // entry stops matching and TestSpecContractOperations reports it as stale,
 // so delete it then.
-var specKnownViolations = map[string]string{
-	"GET /v1/client?limit=200: query limit=200 exceeds spec maximum 50": "refreshClientCache (api.go) - fix-rollups #9",
-}
+var specKnownViolations = map[string]string{}
 
 func (f *specFakeAPI) violate(format string, args ...interface{}) {
 	msg := fmt.Sprintf(format, args...)
@@ -1754,10 +1752,7 @@ var specResponseFieldKeys = map[string]bool{"name_hint_error": true}
 // specKnownTextIssues are text problems owned by a parallel branch. A
 // matching finding is logged instead of failing; once fixed the entry is
 // reported as stale so it gets deleted.
-var specKnownTextIssues = map[string]string{
-	`ID prefix "rest_"`: "docs/help/glossary.md - coordinator",
-	`ID prefix "img_"`:  "docs/help/glossary.md - coordinator",
-}
+var specKnownTextIssues = map[string]string{}
 
 var specKnownTextHit sync.Map
 

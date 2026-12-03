@@ -49,7 +49,7 @@ func getFilesToolInfo() ToolInfo {
 		},
 		"name_hint": map[string]interface{}{
 			"type":        "string",
-			"description": "Alternative to agent_id for `search` and `versions`: an agent hostname or display name (case-insensitive substring match). Use this when the user says 'Bob's laptop' or 'the file server'.",
+			"description": "Alternative to agent_id for `search` and `versions`: an agent hostname or display name (case-insensitive; prefix/substring accepted - both are reads). Use this when the user says 'Bob's laptop' or 'the file server'.",
 		},
 		"search_term": map[string]interface{}{
 			"type":        "string",

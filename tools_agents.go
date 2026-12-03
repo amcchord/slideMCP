@@ -145,7 +145,7 @@ func getAgentsToolInfo() ToolInfo {
 				},
 				"name_hint": map[string]interface{}{
 					"type":        "string",
-					"description": "Alternative to an explicit ID: a hostname or display name (case-insensitive substring match). Resolves to an agent for single-agent operations and connect_hypervisor (the Hyper-V host's agent), to a device for `create`, `pair` and `create_nas`, and to a hypervisor for get_hypervisor / update_hypervisor / list_hypervisor_vms / get_hypervisor_vm / protect_vm.",
+					"description": "Alternative to an explicit ID: a hostname or display name (case-insensitive). Reads accept a prefix/substring; operations that change something need an exact name or an explicit *_id. Resolves to an agent for single-agent operations and connect_hypervisor (the Hyper-V host's agent), to a device for `create`, `pair` and `create_nas`, and to a hypervisor for get_hypervisor / update_hypervisor / list_hypervisor_vms / get_hypervisor_vm / protect_vm.",
 				},
 				"agent_type": map[string]interface{}{
 					"type":        "string",

@@ -102,7 +102,7 @@ func devicesToolInfo() ToolInfo {
 				},
 				"name_hint": map[string]interface{}{
 					"type":        "string",
-					"description": "Alternative to device_id on any single-device operation: a device hostname or display name (case-insensitive substring match).",
+					"description": "Alternative to device_id on any single-device operation: a device hostname or display name (case-insensitive). Reads accept a prefix/substring; operations that change something need an exact name or an explicit device_id.",
 				},
 				"display_name": map[string]interface{}{
 					"type":        "string",
