@@ -50,8 +50,9 @@ func isIDArgKey(key string) bool {
 
 // validateIDArgs checks every top-level string argument that is an ID or a
 // path parameter. Non-string values are left to the handler's own type
-// checks.
-func validateIDArgs(args map[string]interface{}) error {
+// checks. allowEmpty skips the empty-value check (used before name_hint
+// resolution, which treats an empty *_id as absent and fills it in).
+func validateIDArgs(args map[string]interface{}, allowEmpty bool) error {
 	keys := make([]string, 0, len(args))
 	for k := range args {
 		if isIDArgKey(k) {
@@ -61,7 +62,7 @@ func validateIDArgs(args map[string]interface{}) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		s, ok := args[k].(string)
-		if !ok {
+		if !ok || (allowEmpty && s == "") {
 			continue
 		}
 		if err := validateIDValue(k, s); err != nil {

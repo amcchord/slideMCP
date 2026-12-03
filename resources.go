@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -281,8 +282,10 @@ func handleResourceAgent(uri string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Compose: agent detail + recent snapshots + open alerts.
-	agentData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/agent/%s", id), nil)
+	// Compose: agent detail + recent snapshots + open alerts. A failed
+	// snapshot or alert read is reported (partial/errors), never rendered
+	// as "no snapshots" / "no alerts".
+	agentData, err := makeAPIRequest("GET", "/v1/agent/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -290,17 +293,34 @@ func handleResourceAgent(uri string) ([]byte, error) {
 	if err := json.Unmarshal(agentData, &agent); err != nil {
 		return nil, err
 	}
-	snapshotsData, _ := makeAPIRequest("GET", fmt.Sprintf("/v1/snapshot?agent_id=%s&limit=20&sort_by=backup_start_time&sort_asc=false", id), nil)
-	var snaps PaginatedResponse[Snapshot]
-	_ = json.Unmarshal(snapshotsData, &snaps)
-	alertsData, _ := makeAPIRequest("GET", fmt.Sprintf("/v1/alert?agent_id=%s&resolved=false&limit=50", id), nil)
-	var alerts PaginatedResponse[Alert]
-	_ = json.Unmarshal(alertsData, &alerts)
+	var errs rollupErrors
+	snaps := []Snapshot{}
+	snapshotsData, err := makeAPIRequest("GET", "/v1/snapshot?"+url.Values{
+		"agent_id": {id}, "limit": {"20"}, "sort_by": {"backup_start_time"}, "sort_asc": {"false"},
+	}.Encode(), nil)
+	if err == nil {
+		var page PaginatedResponse[Snapshot]
+		if err = json.Unmarshal(snapshotsData, &page); err == nil && page.Data != nil {
+			snaps = page.Data
+		}
+	}
+	errs.add("recent_snapshots", "snapshot:read", err)
+	alerts, alertsTruncated, err := fetchPaginatedUpTo[Alert](context.Background(), "/v1/alert?"+url.Values{
+		"agent_id": {id}, "resolved": {"false"},
+	}.Encode(), overviewMaxAlerts)
+	errs.add("open_alerts", "alert:read", err)
+	if alerts == nil {
+		alerts = []Alert{}
+	}
 	out := map[string]interface{}{
 		"agent":            agent,
-		"recent_snapshots": snaps.Data,
-		"open_alerts":      alerts.Data,
+		"recent_snapshots": snaps,
+		"open_alerts":      alerts,
 	}
+	if alertsTruncated {
+		out["truncated"] = []string{"open_alerts"}
+	}
+	errs.apply(out)
 	return json.Marshal(out)
 }
 
