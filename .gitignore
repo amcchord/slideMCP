@@ -59,4 +59,11 @@ release/
 *.tar.gz 
 
 # macOS
-.DS_Store 
+.DS_Store
+
+# Root build output (use build/ for artifacts)
+/slide-mcp-server
+/slide-mcp-server.exe
+
+# Parallel task checkouts (see ~/Development/AGENTS.md)
+worktrees/
