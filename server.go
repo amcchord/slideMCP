@@ -8,12 +8,19 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
+// serverDisplayName is the human-readable serverInfo.title (MCP
+// 2025-06-18+; websiteUrl is 2025-11-25+). Kept in lockstep with
+// dxt/manifest.json display_name by TestDistributionManifestMatchesServer.
+const serverDisplayName = "Slide Backup"
+
 // buildMCPServer constructs the SDK-backed MCP server, registers every
 // tool, prompt, and resource, and installs the mode-aware tool filter.
 func buildMCPServer() (*server.MCPServer, error) {
 	srv := server.NewMCPServer(
 		ServerName,
 		Version,
+		server.WithTitle(serverDisplayName),
+		server.WithWebsiteURL("https://slide.tech"),
 		server.WithToolCapabilities(true),
 		server.WithResourceCapabilities(true, false),
 		server.WithPromptCapabilities(true),

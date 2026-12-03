@@ -92,6 +92,9 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 		desc += " (Read-only mode: only list/get/search operations available.)"
 	}
 	t := mcp.NewToolWithRawSchema(info.Name, desc, schemaBytes)
+	// Top-level title (MCP 2025-06-18+) is the display name hosts prefer
+	// over annotations.title; keep both in sync for older hosts.
+	t.Title = humanTitle(info.Name)
 	t.Annotations = annotationsForTool(info.Name)
 	if outSchema := outputSchemaForTool(info.Name); len(outSchema) > 0 {
 		t.RawOutputSchema = outSchema
@@ -103,8 +106,8 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 // ToolHandlerFunc shape. Permission checks mirror handleToolCall().
 //
 // When the tool declares an outputSchema (via outputSchemaForTool), the
-// MCP 2025-11-25 spec requires the response to include `structuredContent`
-// matching that schema in addition to the text content. Without it,
+// MCP spec (2025-06-18 through 2026-07-28) requires the response to include
+// `structuredContent` matching that schema in addition to the text content. Without it,
 // Claude.ai's tool-execution layer rejects the response as a schema
 // violation and surfaces a generic "Tool execution failed" to the LLM,
 // even though the raw JSON-RPC response left the server cleanly.

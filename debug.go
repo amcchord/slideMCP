@@ -24,9 +24,12 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	rtdebug "runtime/debug"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // init wires log.Printf output through stderrTee so the in-memory
@@ -289,6 +292,10 @@ func gatherDebugInfo() map[string]interface{} {
 		"executable": exe,
 		"hostname":   host,
 		"pid":        os.Getpid(),
+		// MCP SDK + protocol revisions this binary can negotiate. Lets
+		// support tell "host speaks a newer/older MCP" apart from API bugs.
+		"mcp_sdk_version":       mcpSDKVersion(),
+		"mcp_protocol_versions": mcp.ValidProtocolVersions,
 	}
 
 	runtimeInfo := map[string]interface{}{
@@ -322,6 +329,19 @@ func gatherDebugInfo() map[string]interface{} {
 		"generated_at":        time.Now().UTC().Format(time.RFC3339),
 		"hint":                "Paste this whole payload into a support thread if you're seeing errors. The api_key field is masked; no other secrets are emitted.",
 	}
+}
+
+// mcpSDKVersion reports the linked github.com/mark3labs/mcp-go module
+// version from the binary's build info, or "unknown" when unavailable.
+func mcpSDKVersion() string {
+	if info, ok := rtdebug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/mark3labs/mcp-go" {
+				return dep.Version
+			}
+		}
+	}
+	return "unknown"
 }
 
 // runDebug is the --debug CLI subcommand. Pretty-prints the debug bundle
