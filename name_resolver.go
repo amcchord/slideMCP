@@ -185,7 +185,7 @@ func fetchCandidates(ctx context.Context, kind string) (nameCacheEntry, error) {
 	case "report":
 		// Accounts can hold up to 500 reports, so walk every page. Each
 		// report matches by its own name or by its client's name.
-		reports, err := fetchAllPaginated[Report]("/v1/report?sort_by=name")
+		reports, err := fetchAllPaginatedContext[Report](ctx, "/v1/report?sort_by=name")
 		if err != nil {
 			return nameCacheEntry{}, err
 		}

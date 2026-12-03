@@ -69,7 +69,7 @@ func fetchAllPaginatedContext[T any](ctx context.Context, endpoint string) ([]T,
 	}
 }
 
-func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
+func fetchInventoryEntities(ctx context.Context) ([]Client, []Device, []Agent, error) {
 	var (
 		clients []Client
 		devices []Device
@@ -80,15 +80,15 @@ func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		clients, errs[0] = fetchAllPaginated[Client]("/v1/client")
+		clients, errs[0] = fetchAllPaginatedContext[Client](ctx, "/v1/client")
 	}()
 	go func() {
 		defer wg.Done()
-		devices, errs[1] = fetchAllPaginated[Device]("/v1/device")
+		devices, errs[1] = fetchAllPaginatedContext[Device](ctx, "/v1/device")
 	}()
 	go func() {
 		defer wg.Done()
-		agents, errs[2] = fetchAllPaginated[Agent]("/v1/agent")
+		agents, errs[2] = fetchAllPaginatedContext[Agent](ctx, "/v1/agent")
 	}()
 	wg.Wait()
 
@@ -101,8 +101,8 @@ func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
 	return clients, devices, agents, nil
 }
 
-func listAllClientsDevicesAndAgents(_ map[string]interface{}) (string, error) {
-	clients, devices, agents, err := fetchInventoryEntities()
+func listAllClientsDevicesAndAgents(args map[string]interface{}) (string, error) {
+	clients, devices, agents, err := fetchInventoryEntities(requestContext(args))
 	if err != nil {
 		return "", err
 	}

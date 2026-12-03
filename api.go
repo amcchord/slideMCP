@@ -579,6 +579,13 @@ func clientCacheState() (fresh, hasData bool, backoffErr error) {
 }
 
 func refreshClientCache() error {
+	return refreshClientCacheContext(context.Background())
+}
+
+// refreshClientCacheContext is refreshClientCache bounded by ctx (normally
+// the tool-call context). A refresh aborted because ctx was cancelled is not
+// recorded as a failure, so one cancelled call cannot start the backoff.
+func refreshClientCacheContext(ctx context.Context) error {
 	fresh, hasData, backoffErr := clientCacheState()
 	if fresh {
 		return nil
@@ -605,9 +612,12 @@ func refreshClientCache() error {
 		return backoffErr
 	}
 
-	clients, _, err := fetchPaginatedUpTo[Client](context.Background(), "/v1/client", clientCacheMaxClients)
+	clients, _, err := fetchPaginatedUpTo[Client](ctx, "/v1/client", clientCacheMaxClients)
 	if err != nil {
 		err = fmt.Errorf("failed to fetch clients for cache: %w", err)
+		if ctx.Err() != nil {
+			return err
+		}
 		clientCache.Lock()
 		clientCacheFailure.at = time.Now()
 		clientCacheFailure.err = err
@@ -640,13 +650,17 @@ func resetClientCache() {
 }
 
 func getClientName(clientID string) string {
+	return getClientNameContext(context.Background(), clientID)
+}
+
+func getClientNameContext(ctx context.Context, clientID string) string {
 	if clientID == "" {
 		return ""
 	}
 
 	// Refresh if needed. On failure keep serving whatever names we have
 	// (possibly stale) rather than breaking the response.
-	_ = refreshClientCache()
+	_ = refreshClientCacheContext(ctx)
 
 	clientCache.RLock()
 	defer clientCache.RUnlock()
@@ -657,19 +671,25 @@ func getClientName(clientID string) string {
 }
 
 func enrichWithClientName(data interface{}) interface{} {
+	return enrichWithClientNameContext(context.Background(), data)
+}
+
+// enrichWithClientNameContext adds client_name next to every client_id,
+// refreshing the client cache under ctx (normally requestContext(args)).
+func enrichWithClientNameContext(ctx context.Context, data interface{}) interface{} {
 	switch v := data.(type) {
 	case map[string]interface{}:
 		// Create a new map to avoid modifying the original
 		enriched := make(map[string]interface{})
 		for key, value := range v {
-			enriched[key] = enrichWithClientName(value)
+			enriched[key] = enrichWithClientNameContext(ctx, value)
 		}
 
 		// Add client_name if client_id exists, without clobbering a name
 		// the API already returned when the cache can't supply one.
 		if clientID, exists := enriched["client_id"]; exists {
 			if clientIDStr, ok := clientID.(string); ok && clientIDStr != "" {
-				name := getClientName(clientIDStr)
+				name := getClientNameContext(ctx, clientIDStr)
 				if existing, has := enriched["client_name"].(string); !has || existing == "" || name != "" {
 					enriched["client_name"] = name
 				}
@@ -682,7 +702,7 @@ func enrichWithClientName(data interface{}) interface{} {
 		// Process each item in the array
 		enriched := make([]interface{}, len(v))
 		for i, item := range v {
-			enriched[i] = enrichWithClientName(item)
+			enriched[i] = enrichWithClientNameContext(ctx, item)
 		}
 		return enriched
 
@@ -709,7 +729,7 @@ func enrichWithClientName(data interface{}) interface{} {
 		}
 
 		// Now recursively enrich the converted data
-		return enrichWithClientName(interfaceData)
+		return enrichWithClientNameContext(ctx, interfaceData)
 	}
 }
 
@@ -1243,7 +1263,7 @@ func listDevices(args map[string]interface{}) (string, error) {
 	// Add metadata for better LLM interaction and enrich with client names
 	enhancedResult := map[string]interface{}{
 		"pagination": result.Pagination,
-		"data":       enrichWithClientName(result.Data),
+		"data":       enrichWithClientNameContext(requestContext(args), result.Data),
 		"_metadata": map[string]interface{}{
 			"primary_identifier":    "hostname",
 			"presentation_guidance": "When referring to devices, use the hostname as the primary identifier. Device IDs are internal identifiers not commonly used by humans.",
@@ -1277,7 +1297,7 @@ func getDevice(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1329,7 +1349,7 @@ func updateDevice(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1357,7 +1377,7 @@ func powerOffDevice(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1385,7 +1405,7 @@ func rebootDevice(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1459,7 +1479,7 @@ func listAgents(args map[string]interface{}) (string, error) {
 	// Add metadata for better LLM interaction and enrich with client names
 	enhancedResult := map[string]interface{}{
 		"pagination": result.Pagination,
-		"data":       enrichWithClientName(result.Data),
+		"data":       enrichWithClientNameContext(requestContext(args), result.Data),
 		"_metadata": map[string]interface{}{
 			"primary_identifier":    "display_name",
 			"presentation_guidance": "When referring to agents, use the display name as the primary identifier. If display name is blank, use hostname instead. Agent IDs are internal identifiers not commonly used by humans.",
@@ -1494,7 +1514,7 @@ func getAgent(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1577,7 +1597,7 @@ func pairAgent(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -1616,7 +1636,7 @@ func updateAgent(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enriched := enrichWithClientName(result)
+	enriched := enrichWithClientNameContext(requestContext(args), result)
 
 	jsonData, err := json.MarshalIndent(enriched, "", "  ")
 	if err != nil {
@@ -3650,7 +3670,7 @@ func listNetworks(args map[string]interface{}) (string, error) {
 
 	enhancedResult := map[string]interface{}{
 		"pagination": result.Pagination,
-		"data":       enrichWithClientName(enhancedNetworks),
+		"data":       enrichWithClientNameContext(requestContext(args), enhancedNetworks),
 		"_metadata": map[string]interface{}{
 			"primary_identifier":     "name",
 			"presentation_guidance":  "Networks enable disaster recovery and isolated networking for virtual machines.",
@@ -3737,7 +3757,7 @@ func getNetwork(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enrichedWithClient := enrichWithClientName(enhancedResult)
+	enrichedWithClient := enrichWithClientNameContext(requestContext(args), enhancedResult)
 
 	jsonData, err := json.MarshalIndent(redactResponseSecrets(enrichedWithClient, args), "", "  ")
 	if err != nil {
@@ -3894,7 +3914,7 @@ func createNetwork(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enrichedWithClient := enrichWithClientName(enhancedResult)
+	enrichedWithClient := enrichWithClientNameContext(requestContext(args), enhancedResult)
 
 	jsonData, err := json.MarshalIndent(redactResponseSecrets(enrichedWithClient, args), "", "  ")
 	if err != nil {
@@ -4044,7 +4064,7 @@ func updateNetwork(args map[string]interface{}) (string, error) {
 	}
 
 	// Enrich with client name
-	enrichedWithClient := enrichWithClientName(enhancedResult)
+	enrichedWithClient := enrichWithClientNameContext(requestContext(args), enhancedResult)
 
 	jsonData, err := json.MarshalIndent(redactResponseSecrets(enrichedWithClient, args), "", "  ")
 	if err != nil {

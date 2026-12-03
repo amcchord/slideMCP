@@ -26,12 +26,11 @@ const (
 )
 
 // requestContextFor returns the context a handler's API fan-out runs
-// under. Today every request still gets its own apiOperationTimeout budget
-// below a background context; once the dispatcher threads the host's
-// request context through args (audit finding #17) this is the single line
-// to change so cancelled tool calls stop their fan-outs.
-func requestContextFor(_ map[string]interface{}) context.Context {
-	return context.Background()
+// under: the per-tools/call context adaptToolHandler stores in args (host
+// cancellation + one per-tool deadline), or context.Background() outside
+// an MCP call. Every request still gets its own apiOperationTimeout.
+func requestContextFor(args map[string]interface{}) context.Context {
+	return requestContext(args)
 }
 
 // apiGetContext issues one GET with the standard per-request budget,

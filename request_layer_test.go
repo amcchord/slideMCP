@@ -341,3 +341,37 @@ func TestRequestContextFallback(t *testing.T) {
 		t.Error("stored context not returned")
 	}
 }
+
+// Resource reads and rollup fan-outs use the same per-call context: a
+// cancelled read stops issuing Slide requests.
+func TestResourceReadsAndRollupsHonourContext(t *testing.T) {
+	setupTestEnv(t, ToolsSafe)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	useTestHTTPServer(t, srv)
+	retrySleep = sleepWithContext
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	started := time.Now()
+	if _, err := resourceHandler(handleResourceAgent).read(ctx, "slide://agent/a_0123456789ab"); err == nil {
+		t.Fatal("cancelled resource read should fail")
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("cancellation took %v to reach the request", elapsed)
+	}
+
+	args, done := withToolCallContext(context.Background(), map[string]interface{}{"operation": "health"})
+	defer done()
+	if requestContextFor(args) != args[ctxArgKey] {
+		t.Error("requestContextFor must return the per-call context from args")
+	}
+	if got := withArgs(args, map[string]interface{}{"agent_id": "a_1"}); got[ctxArgKey] != args[ctxArgKey] || got["agent_id"] != "a_1" {
+		t.Errorf("withArgs should carry the context into delegated handler args: %v", got)
+	}
+}
