@@ -145,6 +145,14 @@ run_one_shot "slide_alerts triage"          "slide_alerts"    '{"operation":"tri
 run_one_shot "slide_files restores"         "slide_files"     '{"operation":"list_restores","limit":3}'
 
 echo
+echo -e "${BLUE}SaaS Backup (Microsoft 365)${NC}"
+run_one_shot "slide_saas list_tenants"      "slide_saas"      '{"operation":"list_tenants","limit":3}'
+run_one_shot "slide_saas list_resources"    "slide_saas"      '{"operation":"list_resources","limit":3}'
+run_one_shot "slide_saas list_backups"      "slide_saas"      '{"operation":"list_backups","limit":3}'
+run_one_shot "slide_saas list_restores"     "slide_saas"      '{"operation":"list_restores","limit":3}'
+run_one_shot "slide_saas browse missing"    "slide_saas"      '{"operation":"browse"}'                                "application_id is required"
+
+echo
 echo -e "${BLUE}v5 help / discovery surface${NC}"
 run_one_shot "slide_help getting_started"   "slide_help"      '{"operation":"getting_started"}'
 run_one_shot "slide_help examples"          "slide_help"      '{"operation":"examples"}'
@@ -183,16 +191,19 @@ HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}' \
     | "$SERVER_BINARY" 2>/dev/null || true)
 
-if echo "$HANDSHAKE_OUT" | grep -q 'slide-mcp-server' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_help' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_overview' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_files' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_audit' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://overview/inventory' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.daily-status' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.restore-file'; then
+# Here-strings, not `echo | grep -q`: with pipefail, grep -q exiting on an
+# early match SIGPIPEs echo once the handshake exceeds the 64 KiB pipe buffer.
+if grep -q 'slide-mcp-server' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_help' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_overview' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_files' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_audit' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_saas' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://overview/inventory' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.daily-status' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.restore-file' <<<"$HANDSHAKE_OUT"; then
     echo -e "  initialize/tools/list/resources/list/templates/prompts ${GREEN}PASS${NC}"
     PASSED=$((PASSED + 1))
 else

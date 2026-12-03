@@ -169,6 +169,8 @@ func isReadOnlyTool(toolName string) bool {
 	case "slide_files", "slide_recovery", "slide_clients", "slide_admin",
 		"slide_devices", "slide_agents", "slide_snapshots", "slide_backups", "slide_alerts":
 		return true
+	case "slide_saas":
+		return true
 	}
 	return false
 }
@@ -181,6 +183,10 @@ func isReadOperation(toolName, op string) bool {
 	// content or non-mutating capability metadata.
 	if toolName == "slide_help" {
 		return true
+	}
+	// slide_saas has its own op vocabulary (tools_saas.go).
+	if toolName == "slide_saas" {
+		return isSaasReadOperation(op)
 	}
 	switch op {
 	case "list", "get", "browse", "search", "versions",

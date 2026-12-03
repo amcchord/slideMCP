@@ -67,6 +67,8 @@ func serverInstructions() string {
 
 USE THIS SERVER WHENEVER THE USER MENTIONS any of: Slide, slide.tech, a Slide box / Slide device / Slide appliance, BCDR, business continuity, disaster recovery (DR), DR runbook, failover, recovery point (RPO/RTO), backup, backups, "backed up", "did backups run", backup failed, backup schedule, pause/resume backups, snapshot, restore point, restore, recover, "recover a file", roll back, yesterday's copy, previous version, version history, recovery VM, "boot a VM from a snapshot", image export (VHD/VHDX/VMDK/QCOW2/RAW), RDP into a recovered server, DR network, VPN to a recovered VM, Slide alert, unresolved alert, triage alerts, "are all my Slide boxes OK", "is everything healthy", "what changed last night", audit log, an MSP client, a Slide agent on a protected server, a protected system, "find <file> on <person>'s laptop", or "push it back to the server". If you see any of these phrases, reach for a slide-mcp-server tool before asking the user clarifying questions.
 
+ALSO USE IT for Slide SaaS Backup (Microsoft 365 / M365 / Office 365 cloud backup, no Slide box): a Microsoft 365 tenant, an Exchange Online mailbox restore, "recover a deleted email", OneDrive or SharePoint file restore, Microsoft Teams or Entra ID backup, a mailbox's recovery points, a Share Link / download link -> slide_saas.
+
 Glossary (Slide-specific - terms below are always interpreted in the Slide sense, not the generic IT sense):
 - client      = an MSP customer / organisational unit. ID prefix c_xxxxxxxxxxxx.
 - device      = a physical Slide backup appliance (the "Slide box"). ID prefix d_xxxxxxxxxxxx.
@@ -75,6 +77,7 @@ Glossary (Slide-specific - terms below are always interpreted in the Slide sense
 - restore     = a session that mounts files from a snapshot so they can be browsed or pushed back.
 - VM          = a recovery VM booted from a snapshot on a Slide device. ID prefix v_xxxxxxxxxxxx.
 - alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.).
+- SaaS tenant / resource = a customer's Microsoft 365 org (tnt_) / a mailbox, OneDrive user, SharePoint site, group or Team in it (res_). A SaaS recovery point is a "snapshot" (snp_) in the API.
 
 ` + modeLine + `
 
@@ -95,6 +98,7 @@ Tool families:
 - slide_audit    -> account audit log queries (compliance / "what changed?").
 - slide_clients / slide_admin                                -> client + user/account management.
 - slide_devices / slide_agents / slide_snapshots / slide_backups / slide_alerts -> lower-level CRUD with task-oriented additions (triage, status_for_client, recent_for_agent).
+- slide_saas     -> SaaS Backup for Microsoft 365: tenants, resources, backups, Discovery, recovery-point browse/search, download links, restore back into the tenant.
 
 Prompts (slash-command UI):
 - slide.welcome          -> one-message intro for first-time users.
@@ -112,6 +116,7 @@ Worked examples (user question -> first tool call you should make):
 - "Boot a recovery VM for <server>"                        -> slide_recovery operation=boot_vm ...
 - "What unresolved alerts do I have?"                      -> slide_alerts operation=triage
 - "What changed in the last 24 hours?"                     -> slide_audit operation=recent
+- "Recover Bob's deleted email about the Q3 contract"      -> slide_saas operation=search name_hint=Bob application_type=exchange query="Q3 contract"
 
 Identifying agents/devices/clients: every tool that needs an *_id ALSO accepts name_hint. Use name_hint when the user gives you a hostname, display name, or partial match ("Bob's laptop", "ACME", "DC-01"). The server resolves it server-side and returns the resolved object in the response. If multiple matches exist you'll get a structured "ambiguous" error with candidates - relay those to the user and re-call with the chosen id.
 
