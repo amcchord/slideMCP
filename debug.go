@@ -11,7 +11,10 @@ package main
 //
 // The output is intentionally safe to paste back in a support thread:
 // the API token is shown only as `<prefix>...<suffix>` (length + first 4
-// and last 2 chars), no other secrets are emitted.
+// and last 2 chars), API probes report status / error codes / permission
+// only (never response bodies, which carry names and contact details),
+// the executable is reported by base name, and emails are masked in the
+// captured logs.
 
 import (
 	"context"
@@ -23,6 +26,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	rtdebug "runtime/debug"
 	"strings"
@@ -132,12 +137,6 @@ func maskedAPIKey() string {
 	return fmt.Sprintf("%s...%s (len=%d)", apiKey[:4], apiKey[n-2:], n)
 }
 
-// envSource describes how a config value was sourced (CLI flag, env, default).
-type envSource struct {
-	Value  string `json:"value"`
-	Source string `json:"source"`
-}
-
 // envSnapshot inspects the process environment for our recognised vars
 // and returns whether each is set. Values are masked appropriately.
 func envSnapshot() map[string]interface{} {
@@ -215,39 +214,27 @@ func tlsProbe() map[string]interface{} {
 	return out
 }
 
-// endpointProbe makes one authenticated GET against an endpoint, capturing
-// status, latency, body excerpt, and error so the operator can see EXACTLY
-// what the Slide API is returning right now (no guessing from the LLM).
-func endpointProbe(method, endpoint string) map[string]interface{} {
+// debugProbe summarises one permission probe for the debug bundle: status,
+// Slide error codes, the permission involved, and latency. Response bodies
+// are never included - they can carry account names, emails, phone numbers,
+// addresses and client/device names.
+func debugProbe(r probeResult) map[string]interface{} {
 	out := map[string]interface{}{
-		"method":   method,
-		"endpoint": endpoint,
+		"endpoint":   r.Probe.Endpoint,
+		"permission": r.Permission,
+		"outcome":    string(r.Outcome),
+		"latency_ms": r.Latency.Milliseconds(),
 	}
-	start := time.Now()
-	body, err := makeAPIRequest(method, endpoint, nil)
-	latency := time.Since(start).Milliseconds()
-	out["latency_ms"] = latency
-
-	if err != nil {
-		// Try to surface APIError fields structured.
-		out["error"] = err.Error()
-		if apiErr, ok := err.(*APIError); ok {
-			out["status"] = apiErr.StatusCode
-			brief := apiErr.Body
-			if len(brief) > 300 {
-				brief = brief[:300] + "..."
-			}
-			out["body_excerpt"] = brief
-		}
-		return out
+	if r.Status > 0 {
+		out["status"] = r.Status
 	}
-
-	out["status"] = 200
-	brief := string(body)
-	if len(brief) > 300 {
-		brief = brief[:300] + "..."
+	if len(r.Codes) > 0 {
+		out["codes"] = r.Codes
 	}
-	out["body_excerpt"] = brief
+	if r.Outcome == probeUnreachable || (r.Status == 0 && r.Err != nil) {
+		// Transport errors name only the host and the failure.
+		out["error"] = redactPersonalData(redactSensitive(r.Err.Error()))
+	}
 	return out
 }
 
@@ -271,16 +258,16 @@ func nameResolverCacheSnapshot() map[string]interface{} {
 // from a chat (no secrets emitted) and from --debug on the CLI.
 func gatherDebugInfo() map[string]interface{} {
 	exe, _ := os.Executable()
-	host, _ := os.Hostname()
 	memStats := runtime.MemStats{}
 	runtime.ReadMemStats(&memStats)
 
 	cfg := map[string]interface{}{
-		"tools_mode":     config.ToolsMode,
-		"base_url":       config.BaseURL,
-		"disabled_tools": config.DisabledTools,
-		"api_key":        maskedAPIKey(),
-		"api_key_set":    apiKey != "",
+		"tools_mode":       config.ToolsMode,
+		"base_url":         config.BaseURL,
+		"disabled_tools":   config.DisabledTools,
+		"external_helpers": config.ExternalHelpers,
+		"api_key":          maskedAPIKey(),
+		"api_key_set":      apiKey != "",
 	}
 
 	server := map[string]interface{}{
@@ -289,8 +276,8 @@ func gatherDebugInfo() map[string]interface{} {
 		"go_version": runtime.Version(),
 		"goos":       runtime.GOOS,
 		"goarch":     runtime.GOARCH,
-		"executable": exe,
-		"hostname":   host,
+		// Base name only: the full path embeds the user's home directory.
+		"executable": filepath.Base(exe),
 		"pid":        os.Getpid(),
 		// MCP SDK + protocol revisions this binary can negotiate. Lets
 		// support tell "host speaks a newer/older MCP" apart from API bugs.
@@ -308,10 +295,17 @@ func gatherDebugInfo() map[string]interface{} {
 
 	probes := map[string]interface{}{}
 	if apiKey != "" {
-		probes["account"] = endpointProbe("GET", "/v1/account?limit=1")
-		probes["client"] = endpointProbe("GET", "/v1/client?limit=1")
-		probes["device"] = endpointProbe("GET", "/v1/device?limit=1")
-		probes["agent"] = endpointProbe("GET", "/v1/agent?limit=1")
+		ctx, cancel := context.WithTimeout(context.Background(), startupProbeTimeout)
+		results := runProbes(ctx, startupProbes)
+		cancel()
+		for _, r := range results {
+			probes[strings.ToLower(r.Probe.Name)] = debugProbe(r)
+		}
+		a := assessProbes(results)
+		if len(a.Missing) > 0 {
+			probes["missing_permissions"] = a.Missing
+		}
+		probes["token_rejected"] = a.AllRejected
 	} else {
 		probes["note"] = "No API token configured; skipping authenticated probes."
 	}
@@ -325,10 +319,27 @@ func gatherDebugInfo() map[string]interface{} {
 		"tls":                 tlsProbe(),
 		"api_probes":          probes,
 		"name_resolver_cache": nameResolverCacheSnapshot(),
-		"recent_logs":         logCapture.Snapshot(),
+		"recent_logs":         redactedRecentLogs(),
 		"generated_at":        time.Now().UTC().Format(time.RFC3339),
-		"hint":                "Paste this whole payload into a support thread if you're seeing errors. The api_key field is masked; no other secrets are emitted.",
+		"hint":                "Paste this whole payload into a support thread if you're seeing errors. The api_key field is masked; API probes report only status codes, and emails are redacted from recent_logs.",
 	}
+}
+
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+
+// redactPersonalData masks email addresses in free text.
+func redactPersonalData(s string) string {
+	return emailPattern.ReplaceAllString(s, "[email]")
+}
+
+// redactedRecentLogs returns the captured stderr lines with the API token
+// and email addresses masked.
+func redactedRecentLogs() []string {
+	lines := logCapture.Snapshot()
+	for i, l := range lines {
+		lines[i] = redactPersonalData(redactSensitive(l))
+	}
+	return lines
 }
 
 // mcpSDKVersion reports the linked github.com/mark3labs/mcp-go module

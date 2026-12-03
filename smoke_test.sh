@@ -107,8 +107,13 @@ run_one_shot() {
         if [ -n "$accept_error_substr" ] && echo "$out" | grep -q "$accept_error_substr"; then
             echo -e "${GREEN}PASS${NC} (expected error: $accept_error_substr)"
             PASSED=$((PASSED + 1))
-        elif echo "$out" | grep -q 'API error 401\|err_unauthorized'; then
-            echo -e "${YELLOW}SKIP${NC} (API auth failed - stale SLIDE_API_KEY)"
+        elif echo "$out" | grep -q 'err_unauthorized\|-\\u003e 401'; then
+            # 401 on one endpoint while others pass means the token's user
+            # role lacks that endpoint's permission, not a stale token.
+            echo -e "${YELLOW}SKIP${NC} (HTTP 401: token rejected for this endpoint - expired/invalid, or its role lacks the permission)"
+            SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
+        elif echo "$out" | grep -q 'err_insufficient_permissions'; then
+            echo -e "${YELLOW}SKIP${NC} (HTTP 403: token lacks this endpoint's permission)"
             SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
         else
             local snippet
@@ -227,11 +232,15 @@ echo
 echo -e "${BLUE}--doctor self-check${NC}"
 TOTAL=$((TOTAL + 1))
 DOCTOR_OUT=$("$SERVER_BINARY" --doctor 2>&1 || true)
-if echo "$DOCTOR_OUT" | grep -q 'All checks passed'; then
-    echo -e "  --doctor ${GREEN}PASS${NC}"
+if grep -q 'checks passed' <<<"$DOCTOR_OUT"; then
+    if grep -q '^\[WARN' <<<"$DOCTOR_OUT"; then
+        echo -e "  --doctor ${GREEN}PASS${NC} (with warnings: $(grep -c '^\[WARN' <<<"$DOCTOR_OUT") permission(s) not granted to this token)"
+    else
+        echo -e "  --doctor ${GREEN}PASS${NC}"
+    fi
     PASSED=$((PASSED + 1))
-elif echo "$DOCTOR_OUT" | grep -q 'Authentication.*FAIL\|err_unauthorized'; then
-    echo -e "  --doctor ${YELLOW}SKIP${NC} (API auth failed - stale SLIDE_API_KEY)"
+elif grep -q 'FAIL \] Authentication' <<<"$DOCTOR_OUT"; then
+    echo -e "  --doctor ${YELLOW}SKIP${NC} (token rejected on every probe - invalid, revoked, or expired)"
     SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
 else
     echo -e "  --doctor ${RED}FAIL${NC}"
@@ -257,7 +266,7 @@ echo -e "${BLUE}=================================${NC}"
 echo "Total:    $TOTAL"
 echo -e "Passed:   ${GREEN}$PASSED${NC}"
 echo -e "Failed:   ${RED}$FAILED${NC}"
-echo -e "Skipped:  ${YELLOW}$SKIPPED_AUTH${NC} (live tests skipped due to API auth failure)"
+echo -e "Skipped:  ${YELLOW}$SKIPPED_AUTH${NC} (live tests skipped on HTTP 401/403)"
 if [ "$FAILED" -gt 0 ]; then
     echo
     echo "Failures:"
@@ -268,7 +277,8 @@ if [ "$FAILED" -gt 0 ]; then
 fi
 if [ "$SKIPPED_AUTH" -gt 0 ]; then
     echo
-    echo -e "${YELLOW}Note: $SKIPPED_AUTH live tests were skipped because SLIDE_API_KEY appears stale.${NC}"
-    echo -e "${YELLOW}Update .env with a working token and re-run for full coverage.${NC}"
+    echo -e "${YELLOW}Note: $SKIPPED_AUTH live test(s) were skipped because Slide answered 401/403 for those endpoints.${NC}"
+    echo -e "${YELLOW}If most live tests passed, the token is valid but lacks (or its user role lacks) those permissions;${NC}"
+    echo -e "${YELLOW}if all of them were skipped, the token is invalid or expired. Run --doctor for per-permission results.${NC}"
 fi
 echo -e "${GREEN}smoke test passed${NC}"

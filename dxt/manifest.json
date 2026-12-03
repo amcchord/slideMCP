@@ -83,14 +83,14 @@
     "api_key": {
       "type": "string",
       "title": "Slide API Token (looks like tk_xxxxxxxxxxxx_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)",
-      "description": "Paste your Slide API token. Generate one at console.slide.tech -> My Settings -> API Tokens. The token gives full access to your Slide account; it is stored by Claude Desktop and only forwarded to the slide-mcp-server process at launch. To verify a token outside Claude Desktop, run: slide-mcp-server --api-key <token> --doctor",
+      "description": "Paste your Slide API token. Create one in Slide Console -> My Settings -> API Tokens. Tokens can be limited to specific permissions and expire after 90 days by default: choose permissions that match the Tool permissions mode below (read permissions for read-only; add create/write permissions for safe; add delete permissions for full). The token is stored by Claude Desktop and only forwarded to the slide-mcp-server process at launch. To check which permissions a token has, run: slide-mcp-server --api-key <token> --doctor",
       "sensitive": true,
       "required": true
     },
     "tools_mode": {
       "type": "string",
       "title": "Tool permissions (type one of: read-only, safe, full)",
-      "description": "read-only = only list/get/search/browse (good for monitoring dashboards). safe (default, recommended) = everything except deletes and device poweroff/reboot (covers restores, backup launch, agent/device settings, alert resolution). full = unrestricted, including deletes and device power-cycle. Leave blank for the safe default. Legacy aliases reporting/restores/full-safe still work.",
+      "description": "read-only = only list/get/search/browse (good for monitoring dashboards). safe (default, recommended) = everything except deletes and device poweroff/reboot (covers restores, backup launch, agent/device settings, alert resolution). full = unrestricted, including deletes and device power-cycle. Leave blank for the safe default; case and surrounding spaces are ignored. Legacy aliases reporting/restores/full-safe still work. Your API token needs the matching permissions.",
       "default": "safe",
       "required": false
     }

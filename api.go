@@ -198,8 +198,9 @@ type VolumeSetting struct {
 	MemberDiskIDs []string `json:"member_disk_ids,omitempty"`
 }
 
+// Pagination mirrors the spec's Pagination schema, which only has
+// next_offset (absent on the last page). There is no total count.
 type Pagination struct {
-	Total      int  `json:"total"`
 	NextOffset *int `json:"next_offset,omitempty"`
 }
 
