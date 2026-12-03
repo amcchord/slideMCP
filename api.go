@@ -70,6 +70,9 @@ type Device struct {
 	// Added in Slide API v1.27.0
 	DeviceWarrantyExpirationDate *string `json:"device_warranty_expiration_date,omitempty"`
 	NetworkUpdatePending         *bool   `json:"network_update_pending,omitempty"`
+	// Added in Slide API v1.53.0 - provider-only Box mode that can host
+	// agents from multiple clients.
+	MultiTenant *bool `json:"multi_tenant,omitempty"`
 }
 
 type AgentPassphrase struct {
@@ -119,6 +122,19 @@ type Agent struct {
 	Timezone               *string                 `json:"timezone,omitempty"`
 	Volumes                []VolumeSetting         `json:"volumes,omitempty"`
 	VolumesIncludeDefault  *bool                   `json:"volumes_include_default,omitempty"`
+
+	// Added in Slide API v1.53.0. Pointers so a meaningful zero (e.g.
+	// alert_not_backing_up_minutes=0 = "mode default") is still surfaced.
+	AgentMode                 *string            `json:"agent_mode,omitempty"`
+	AgentModeSource           *string            `json:"agent_mode_source,omitempty"`
+	AgentType                 *string            `json:"agent_type,omitempty"`
+	AlertNotBackingUpMinutes  *int               `json:"alert_not_backing_up_minutes,omitempty"`
+	AlertNotCheckingInMinutes *int               `json:"alert_not_checking_in_minutes,omitempty"`
+	BackupIntervalMinutes     *int               `json:"backup_interval_minutes,omitempty"`
+	Disks                     []AgentDiskSetting `json:"disks,omitempty"`
+	Hypervisor                *string            `json:"hypervisor,omitempty"`
+	NASSMBUsername            *string            `json:"nas_smb_username,omitempty"`
+	NASUNCPath                *string            `json:"nas_unc_path,omitempty"`
 }
 
 // AgentService is a Windows service tracked by service verification on an agent.
@@ -176,6 +192,10 @@ type VolumeSetting struct {
 	VolumeID    string   `json:"volume_id"`
 	Include     bool     `json:"include"`
 	MountPoints []string `json:"mount_points,omitempty"`
+	// Response-only (v1.53.0): Windows dynamic (LDM) volume layout and the
+	// member disks carrying its extents.
+	Layout        *string  `json:"layout,omitempty"`
+	MemberDiskIDs []string `json:"member_disk_ids,omitempty"`
 }
 
 type Pagination struct {
@@ -230,6 +250,9 @@ type Snapshot struct {
 	VerifyBootScreenshotURL *string    `json:"verify_boot_screenshot_url,omitempty"`
 	// Added in Slide API v1.27.0 - status of service verification (success/failed/etc).
 	VerifyServiceStatus *string `json:"verify_service_status,omitempty"`
+	// Added in Slide API v1.53.0 - seconds from VM power-on to a successful
+	// boot; only present when verify_boot_status is success.
+	VerifyBootDurationSeconds *int64 `json:"verify_boot_duration_seconds,omitempty"`
 }
 
 // ServiceVerificationResult is one entry returned by
@@ -247,6 +270,8 @@ type FileRestore struct {
 	SnapshotID    string  `json:"snapshot_id"`
 	CreatedAt     string  `json:"created_at"`
 	ExpiresAt     *string `json:"expires_at,omitempty"`
+	// Added in Slide API v1.53.0 - "test" or "disaster".
+	Purpose string `json:"purpose,omitempty"`
 }
 
 type DownloadURI struct {
@@ -273,6 +298,10 @@ type FileRestorePush struct {
 	SourceFilePath    string  `json:"source_file_path"`
 	DestinationFolder string  `json:"destination_folder"`
 	Size              *int64  `json:"size,omitempty"`
+	// Added in Slide API v1.53.0.
+	RestoreLocation     string  `json:"restore_location,omitempty"`
+	DestinationFilePath *string `json:"destination_file_path,omitempty"`
+	Warning             *string `json:"warning,omitempty"`
 }
 
 type ImageExport struct {
@@ -282,6 +311,13 @@ type ImageExport struct {
 	SnapshotID    string `json:"snapshot_id"`
 	ImageType     string `json:"image_type"`
 	CreatedAt     string `json:"created_at"`
+	// Sharing options. NFS/NFSClients/Password predate v1.27 but were not
+	// modelled; ISCSI was added in v1.53.0. Password is the Samba share
+	// password the API returns so the operator can mount the export.
+	NFS        *bool    `json:"nfs,omitempty"`
+	NFSClients []string `json:"nfs_clients,omitempty"`
+	ISCSI      *bool    `json:"iscsi,omitempty"`
+	Password   *string  `json:"password,omitempty"`
 }
 
 type ImageExportEntry struct {
@@ -317,6 +353,10 @@ type VirtualMachine struct {
 	RDPEndpoint   *string `json:"rdp_endpoint,omitempty"`
 	VNC           []VNC   `json:"vnc"`
 	VNCPassword   string  `json:"vnc_password"`
+	// Present in the spec since before v1.27 but previously dropped.
+	Purpose       *string `json:"purpose,omitempty"`
+	VNCEnabled    *bool   `json:"vnc_enabled,omitempty"`
+	ForceBootMenu *bool   `json:"force_boot_menu,omitempty"`
 }
 
 type User struct {
@@ -922,6 +962,13 @@ func updateDevice(args map[string]interface{}) (string, error) {
 	if clientID, ok := args["client_id"]; ok {
 		payload["client_id"] = clientID
 	}
+	// v1.53.0: provider-only multi-tenant Box mode.
+	if multiTenant, ok := args["multi_tenant"].(bool); ok {
+		payload["multi_tenant"] = multiTenant
+	}
+	if len(payload) == 0 {
+		return "", fmt.Errorf("provide at least one of: display_name, hostname, client_id, multi_tenant")
+	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -1039,6 +1086,18 @@ func listAgents(args map[string]interface{}) (string, error) {
 			params.Set("sort_by", sb)
 		}
 	}
+	// v1.53.0 agent_type filter, plus the long-standing pairing-time filters.
+	if agentType, ok := args["agent_type"].(string); ok && agentType != "" {
+		if err := requireEnum("agent_type", agentType, agentTypeValues); err != nil {
+			return "", err
+		}
+		params.Set("agent_type", agentType)
+	}
+	for _, key := range []string{"paired_before", "paired_after"} {
+		if v, ok := args[key].(string); ok && v != "" {
+			params.Set(key, v)
+		}
+	}
 
 	endpoint := "/v1/agent"
 	if len(params) > 0 {
@@ -1117,6 +1176,9 @@ func createAgent(args map[string]interface{}) (string, error) {
 		"display_name": displayName,
 		"device_id":    deviceID,
 	}
+	if clientID, ok := args["client_id"].(string); ok {
+		payload["client_id"] = clientID
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal request: %w", err)
@@ -1154,6 +1216,9 @@ func pairAgent(args map[string]interface{}) (string, error) {
 		"pair_code": pairCode,
 		"device_id": deviceID,
 	}
+	if clientID, ok := args["client_id"].(string); ok {
+		payload["client_id"] = clientID
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal request: %w", err)
@@ -1186,20 +1251,11 @@ func updateAgent(args map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("agent_id is required")
 	}
 
-	payload := map[string]interface{}{}
-
-	// Optional parameters - only add them if provided
-	if displayName, ok := args["display_name"].(string); ok {
-		payload["display_name"] = displayName
-	}
-	if passphrase, ok := args["passphrase"].(string); ok {
-		payload["passphrase"] = passphrase
-	}
-	if sealed, ok := args["sealed"].(bool); ok {
-		payload["sealed"] = sealed
-	}
-	if vssWriterConfigs, ok := args["vss_writer_configs"]; ok {
-		payload["vss_writer_configs"] = vssWriterConfigs
+	// Optional parameters - only those provided are sent (see
+	// agentUpdatePayload for the v1.53.0 fields and their validation).
+	payload, secrets, err := agentUpdatePayload(args)
+	if err != nil {
+		return "", err
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -1209,7 +1265,7 @@ func updateAgent(args map[string]interface{}) (string, error) {
 	endpoint := fmt.Sprintf("/v1/agent/%s", agentID)
 	data, err := makeAPIRequest("PATCH", endpoint, body)
 	if err != nil {
-		return "", err
+		return "", redactSecrets(err, secrets...)
 	}
 
 	var result Agent
@@ -1527,16 +1583,18 @@ func getSnapshot(args map[string]interface{}) (string, error) {
 
 	// Add metadata for better LLM interaction
 	enhancedResult := map[string]interface{}{
-		"snapshot_id":                result.SnapshotID,
-		"agent_id":                   result.AgentID,
-		"locations":                  result.Locations,
-		"backup_started_at":          result.BackupStartedAt,
-		"backup_ended_at":            result.BackupEndedAt,
-		"deleted":                    result.Deleted,
-		"deletions":                  result.Deletions,
-		"verify_boot_status":         result.VerifyBootStatus,
-		"verify_fs_status":           result.VerifyFsStatus,
-		"verify_boot_screenshot_url": result.VerifyBootScreenshotURL,
+		"snapshot_id":                  result.SnapshotID,
+		"agent_id":                     result.AgentID,
+		"locations":                    result.Locations,
+		"backup_started_at":            result.BackupStartedAt,
+		"backup_ended_at":              result.BackupEndedAt,
+		"deleted":                      result.Deleted,
+		"deletions":                    result.Deletions,
+		"verify_boot_status":           result.VerifyBootStatus,
+		"verify_fs_status":             result.VerifyFsStatus,
+		"verify_boot_screenshot_url":   result.VerifyBootScreenshotURL,
+		"verify_service_status":        result.VerifyServiceStatus,
+		"verify_boot_duration_seconds": result.VerifyBootDurationSeconds,
 		"_metadata": map[string]interface{}{
 			"primary_identifier":              "snapshot_id",
 			"presentation_guidance":           "This snapshot can be restored as files, images, or virtual machines.",
@@ -1653,6 +1711,11 @@ func createFileRestore(args map[string]interface{}) (string, error) {
 		"snapshot_id": snapshotID,
 		"device_id":   deviceID,
 	}
+	// Required only for agents with a user-managed passphrase.
+	passphrase, _ := args["passphrase"].(string)
+	if passphrase != "" {
+		payload["passphrase"] = passphrase
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal request: %w", err)
@@ -1660,7 +1723,7 @@ func createFileRestore(args map[string]interface{}) (string, error) {
 
 	data, err := makeAPIRequest("POST", "/v1/restore/file", body)
 	if err != nil {
-		return "", err
+		return "", redactSecrets(err, passphrase)
 	}
 
 	var result FileRestore
@@ -1815,31 +1878,15 @@ func createFileRestorePush(args map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("file_restore_id is required")
 	}
 	sourceFilePath, ok := args["source_file_path"].(string)
-	if !ok {
+	if !ok || sourceFilePath == "" {
 		return "", fmt.Errorf("source_file_path is required")
 	}
-	destinationFolder, ok := args["destination_folder"].(string)
-	if !ok {
-		return "", fmt.Errorf("destination_folder is required")
-	}
 
-	// Validate destination folder format
-	if !strings.HasSuffix(destinationFolder, "\\SlideRestore") {
-		return "", fmt.Errorf("destination_folder must be in the format 'X:\\SlideRestore' where X is a drive letter (e.g., 'C:\\SlideRestore'). Security restriction: files can only be restored to the SlideRestore folder")
-	}
-
-	if len(destinationFolder) < 3 || destinationFolder[1] != ':' || destinationFolder[2] != '\\' {
-		return "", fmt.Errorf("destination_folder must start with a drive letter followed by ':\\' (e.g., 'C:\\SlideRestore')")
-	}
-
-	driveLetter := destinationFolder[0]
-	if driveLetter < 'A' || driveLetter > 'Z' {
-		return "", fmt.Errorf("destination_folder must start with a valid drive letter A-Z (e.g., 'C:\\SlideRestore')")
-	}
-
-	payload := map[string]interface{}{
-		"source_file_path":   sourceFilePath,
-		"destination_folder": destinationFolder,
+	// v1.53.0: restore_location selects a SlideRestore folder (default) or
+	// the file's original folder; validation lives in pushRestorePayload.
+	payload, err := pushRestorePayload(args, sourceFilePath)
+	if err != nil {
+		return "", err
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -1866,11 +1913,12 @@ func createFileRestorePush(args map[string]interface{}) (string, error) {
 		"state":                result.State,
 		"source_file_path":     result.SourceFilePath,
 		"destination_folder":   result.DestinationFolder,
+		"restore_location":     result.RestoreLocation,
 		"size":                 result.Size,
 		"_metadata": map[string]interface{}{
 			"primary_identifier":    "file_restore_push_id",
 			"presentation_guidance": "Push operation created successfully. File will be restored to the protected system.",
-			"state_guidance":        "Monitor the 'state' field: created -> in_progress -> completed or failed. You can cancel with update operation.",
+			"state_guidance":        "Monitor the 'state' field: created -> in_progress -> completed or failed. You can cancel with update operation. Once completed, destination_file_path is the restored file's path and warning (if set) explains permission/attribute differences.",
 		},
 	}
 
@@ -2035,6 +2083,19 @@ func createImageExport(args map[string]interface{}) (string, error) {
 	if bootMods, ok := args["boot_mods"]; ok {
 		payload["boot_mods"] = bootMods
 	}
+	// Sharing options: nfs / nfs_clients (pre-v1.27, previously dropped)
+	// and iscsi (v1.53.0).
+	sharing, err := imageExportSharingPayload(args)
+	if err != nil {
+		return "", err
+	}
+	for k, v := range sharing {
+		payload[k] = v
+	}
+	passphrase, _ := args["passphrase"].(string)
+	if passphrase != "" {
+		payload["passphrase"] = passphrase
+	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -2043,7 +2104,7 @@ func createImageExport(args map[string]interface{}) (string, error) {
 
 	data, err := makeAPIRequest("POST", "/v1/restore/image", body)
 	if err != nil {
-		return "", err
+		return "", redactSecrets(err, passphrase)
 	}
 
 	var result ImageExport
@@ -2185,6 +2246,11 @@ func listVirtualMachines(args map[string]interface{}) (string, error) {
 			"network_model":  vm.NetworkModel,
 			"network_type":   vm.NetworkType,
 			"network_source": vm.NetworkSource,
+			"ip_address":     vm.IPAddress,
+			"mac_address":    vm.MACAddress,
+			"rdp_endpoint":   vm.RDPEndpoint,
+			"purpose":        vm.Purpose,
+			"vnc_enabled":    vm.VNCEnabled,
 			"vnc":            vm.VNC,
 			"vnc_password":   vm.VNCPassword,
 		}
@@ -2245,24 +2311,27 @@ func getVirtualMachine(args map[string]interface{}) (string, error) {
 
 	// Generate VNC viewer URL if websocket URI is available
 	enhancedResult := map[string]interface{}{
-		"virt_id":        result.VirtID,
-		"device_id":      result.DeviceID,
-		"agent_id":       result.AgentID,
-		"snapshot_id":    result.SnapshotID,
-		"state":          result.State,
-		"created_at":     result.CreatedAt,
-		"expires_at":     result.ExpiresAt,
-		"cpu_count":      result.CPUCount,
-		"memory_in_mb":   result.MemoryInMB,
-		"disk_bus":       result.DiskBus,
-		"network_model":  result.NetworkModel,
-		"network_type":   result.NetworkType,
-		"network_source": result.NetworkSource,
-		"ip_address":     result.IPAddress,
-		"mac_address":    result.MACAddress,
-		"rdp_endpoint":   result.RDPEndpoint,
-		"vnc":            result.VNC,
-		"vnc_password":   result.VNCPassword,
+		"virt_id":         result.VirtID,
+		"device_id":       result.DeviceID,
+		"agent_id":        result.AgentID,
+		"snapshot_id":     result.SnapshotID,
+		"state":           result.State,
+		"created_at":      result.CreatedAt,
+		"expires_at":      result.ExpiresAt,
+		"cpu_count":       result.CPUCount,
+		"memory_in_mb":    result.MemoryInMB,
+		"disk_bus":        result.DiskBus,
+		"network_model":   result.NetworkModel,
+		"network_type":    result.NetworkType,
+		"network_source":  result.NetworkSource,
+		"ip_address":      result.IPAddress,
+		"mac_address":     result.MACAddress,
+		"rdp_endpoint":    result.RDPEndpoint,
+		"purpose":         result.Purpose,
+		"vnc_enabled":     result.VNCEnabled,
+		"force_boot_menu": result.ForceBootMenu,
+		"vnc":             result.VNC,
+		"vnc_password":    result.VNCPassword,
 		"_metadata": map[string]interface{}{
 			"primary_identifier":    "virt_id",
 			"presentation_guidance": "When referring to the virtual machine, use the virt_id as the primary identifier. Virtual machine IDs are internal identifiers not commonly used by humans.",
@@ -2327,6 +2396,21 @@ func createVirtualMachine(args map[string]interface{}) (string, error) {
 	if bootMods, ok := args["boot_mods"]; ok {
 		payload["boot_mods"] = bootMods
 	}
+	// Request fields present in the spec since before v1.27 that were
+	// previously dropped: purpose, force_boot_menu, vnc_enabled, passphrase.
+	if purpose, ok := args["purpose"].(string); ok && purpose != "" {
+		payload["purpose"] = purpose
+	}
+	if v, ok := args["force_boot_menu"].(bool); ok {
+		payload["force_boot_menu"] = v
+	}
+	if v, ok := args["vnc_enabled"].(bool); ok {
+		payload["vnc_enabled"] = v
+	}
+	passphrase, _ := args["passphrase"].(string)
+	if passphrase != "" {
+		payload["passphrase"] = passphrase
+	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -2335,7 +2419,7 @@ func createVirtualMachine(args map[string]interface{}) (string, error) {
 
 	data, err := makeAPIRequest("POST", "/v1/restore/virt", body)
 	if err != nil {
-		return "", err
+		return "", redactSecrets(err, passphrase)
 	}
 
 	var result VirtualMachine
@@ -2345,24 +2429,27 @@ func createVirtualMachine(args map[string]interface{}) (string, error) {
 
 	// Generate VNC viewer URL if websocket URI is available
 	enhancedResult := map[string]interface{}{
-		"virt_id":        result.VirtID,
-		"device_id":      result.DeviceID,
-		"agent_id":       result.AgentID,
-		"snapshot_id":    result.SnapshotID,
-		"state":          result.State,
-		"created_at":     result.CreatedAt,
-		"expires_at":     result.ExpiresAt,
-		"cpu_count":      result.CPUCount,
-		"memory_in_mb":   result.MemoryInMB,
-		"disk_bus":       result.DiskBus,
-		"network_model":  result.NetworkModel,
-		"network_type":   result.NetworkType,
-		"network_source": result.NetworkSource,
-		"ip_address":     result.IPAddress,
-		"mac_address":    result.MACAddress,
-		"rdp_endpoint":   result.RDPEndpoint,
-		"vnc":            result.VNC,
-		"vnc_password":   result.VNCPassword,
+		"virt_id":         result.VirtID,
+		"device_id":       result.DeviceID,
+		"agent_id":        result.AgentID,
+		"snapshot_id":     result.SnapshotID,
+		"state":           result.State,
+		"created_at":      result.CreatedAt,
+		"expires_at":      result.ExpiresAt,
+		"cpu_count":       result.CPUCount,
+		"memory_in_mb":    result.MemoryInMB,
+		"disk_bus":        result.DiskBus,
+		"network_model":   result.NetworkModel,
+		"network_type":    result.NetworkType,
+		"network_source":  result.NetworkSource,
+		"ip_address":      result.IPAddress,
+		"mac_address":     result.MACAddress,
+		"rdp_endpoint":    result.RDPEndpoint,
+		"purpose":         result.Purpose,
+		"vnc_enabled":     result.VNCEnabled,
+		"force_boot_menu": result.ForceBootMenu,
+		"vnc":             result.VNC,
+		"vnc_password":    result.VNCPassword,
 		"_metadata": map[string]interface{}{
 			"primary_identifier":       "virt_id",
 			"presentation_guidance":    "When referring to the virtual machine, use the virt_id as the primary identifier. Virtual machine IDs are internal identifiers not commonly used by humans.",
@@ -2419,6 +2506,16 @@ func updateVirtualMachine(args map[string]interface{}) (string, error) {
 	if cpuCount, ok := args["cpu_count"]; ok {
 		payload["cpu_count"] = cpuCount
 	}
+	for _, key := range []string{"network_model", "network_type", "network_source", "purpose"} {
+		if v, ok := args[key].(string); ok && v != "" {
+			payload[key] = v
+		}
+	}
+	for _, key := range []string{"force_boot_menu", "vnc_enabled"} {
+		if v, ok := args[key].(bool); ok {
+			payload[key] = v
+		}
+	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -2438,21 +2535,27 @@ func updateVirtualMachine(args map[string]interface{}) (string, error) {
 
 	// Generate VNC viewer URL if websocket URI is available
 	enhancedResult := map[string]interface{}{
-		"virt_id":        result.VirtID,
-		"device_id":      result.DeviceID,
-		"agent_id":       result.AgentID,
-		"snapshot_id":    result.SnapshotID,
-		"state":          result.State,
-		"created_at":     result.CreatedAt,
-		"expires_at":     result.ExpiresAt,
-		"cpu_count":      result.CPUCount,
-		"memory_in_mb":   result.MemoryInMB,
-		"disk_bus":       result.DiskBus,
-		"network_model":  result.NetworkModel,
-		"network_type":   result.NetworkType,
-		"network_source": result.NetworkSource,
-		"vnc":            result.VNC,
-		"vnc_password":   result.VNCPassword,
+		"virt_id":         result.VirtID,
+		"device_id":       result.DeviceID,
+		"agent_id":        result.AgentID,
+		"snapshot_id":     result.SnapshotID,
+		"state":           result.State,
+		"created_at":      result.CreatedAt,
+		"expires_at":      result.ExpiresAt,
+		"cpu_count":       result.CPUCount,
+		"memory_in_mb":    result.MemoryInMB,
+		"disk_bus":        result.DiskBus,
+		"network_model":   result.NetworkModel,
+		"network_type":    result.NetworkType,
+		"network_source":  result.NetworkSource,
+		"ip_address":      result.IPAddress,
+		"mac_address":     result.MACAddress,
+		"rdp_endpoint":    result.RDPEndpoint,
+		"purpose":         result.Purpose,
+		"vnc_enabled":     result.VNCEnabled,
+		"force_boot_menu": result.ForceBootMenu,
+		"vnc":             result.VNC,
+		"vnc_password":    result.VNCPassword,
 		"_metadata": map[string]interface{}{
 			"primary_identifier":    "virt_id",
 			"presentation_guidance": "When referring to the virtual machine, use the virt_id as the primary identifier. Virtual machine IDs are internal identifiers not commonly used by humans.",

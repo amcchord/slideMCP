@@ -126,6 +126,8 @@ run_one_shot() {
 echo -e "${BLUE}Core list operations${NC}"
 run_one_shot "slide_devices list"           "slide_devices"   '{"operation":"list","limit":3}'
 run_one_shot "slide_agents list"            "slide_agents"    '{"operation":"list","limit":3}'
+run_one_shot "slide_agents list_hypervisors"       "slide_agents" '{"operation":"list_hypervisors","limit":3}'
+run_one_shot "slide_agents hypervisor_capable"     "slide_agents" '{"operation":"list_hypervisor_capable_agents","limit":3}'
 run_one_shot "slide_backups list"           "slide_backups"   '{"operation":"list","limit":3}'
 run_one_shot "slide_snapshots list"         "slide_snapshots" '{"operation":"list","limit":3}'
 run_one_shot "slide_alerts list"            "slide_alerts"    '{"operation":"list","limit":3}'
@@ -163,6 +165,7 @@ run_one_shot "slide_backups recent by name"        "slide_backups"  '{"operation
 echo
 echo -e "${BLUE}Validation paths (expected errors)${NC}"
 run_one_shot "slide_agents missing arg"     "slide_agents"   '{"operation":"get"}'                                  "agent_id is required"
+run_one_shot "slide_agents hypervisor missing" "slide_agents" '{"operation":"list_hypervisor_vms"}'                  "hypervisor_id is required"
 run_one_shot "slide_devices missing arg"    "slide_devices"  '{"operation":"get_network"}'                          "device_id is required"
 run_one_shot "slide_snapshots missing arg"  "slide_snapshots" '{"operation":"get_service_verification"}'            "snapshot_id is required"
 run_one_shot "slide_admin avatar missing"   "slide_admin"    '{"operation":"get_user_avatar"}'                      "user_id is required"
@@ -183,6 +186,10 @@ HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}' \
     | "$SERVER_BINARY" 2>/dev/null || true)
 
+# tools/list now exceeds the 64 KiB pipe buffer: `echo | grep -q` exits on
+# the first match, echo takes SIGPIPE, and pipefail would turn a match into a
+# failure. Judge these pipelines by grep's status alone.
+set +o pipefail
 if echo "$HANDSHAKE_OUT" | grep -q 'slide-mcp-server' \
    && echo "$HANDSHAKE_OUT" | grep -q 'slide_help' \
    && echo "$HANDSHAKE_OUT" | grep -q 'slide_overview' \
@@ -200,6 +207,7 @@ else
     FAILED=$((FAILED + 1))
     FAILURES+=("MCP handshake: missing expected fields")
 fi
+set -o pipefail
 
 echo
 echo -e "${BLUE}--doctor self-check${NC}"

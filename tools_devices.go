@@ -51,7 +51,8 @@ func getDevicesToolInfo() ToolInfo {
 			"plus v1.27.0 additions: get_network / update_network (device-level network config) and " +
 			"list_vlans / get_vlan / create_vlan / update_vlan / delete_vlan (per-device virtual interfaces). " +
 			"Single-device operations accept device_id OR name_hint. " +
-			"Get/list responses now include device_warranty_expiration_date and network_update_pending.",
+			"Get/list responses now include device_warranty_expiration_date, network_update_pending and multi_tenant; " +
+			"update can set multi_tenant (provider-only Box mode that hosts agents from multiple clients).",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -71,7 +72,7 @@ func getDevicesToolInfo() ToolInfo {
 				},
 				"client_id": map[string]interface{}{
 					"type":        "string",
-					"description": "Filter by client ID - used with list_devices operation",
+					"description": "Client ID - filter for 'list'; for 'update', assigns the device to this client (empty string unassigns).",
 				},
 				"sort_asc": map[string]interface{}{
 					"type":        "boolean",
@@ -98,6 +99,10 @@ func getDevicesToolInfo() ToolInfo {
 				"hostname": map[string]interface{}{
 					"type":        "string",
 					"description": "Hostname for the device - used with 'update' operation",
+				},
+				"multi_tenant": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Provider-only multi-tenant Box mode (can host agents from multiple clients) - used with 'update'. Omit to keep the current mode. Requires multi-tenant Boxes to be enabled for the account.",
 				},
 
 				// v1.27.0: device network

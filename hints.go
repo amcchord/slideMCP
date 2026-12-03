@@ -72,6 +72,34 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 				"slide_snapshots operation=list device_id=" + get("device_id") + " for recent snapshots.",
 			}
 		}
+	case "slide_agents":
+		switch op {
+		case "list_hypervisor_capable_agents":
+			return []string{
+				"Connect one with slide_agents operation=connect_hypervisor agent_id=<agent_id from the list> display_name=<name>.",
+			}
+		case "connect_hypervisor":
+			return []string{
+				"Call slide_agents operation=list_hypervisor_vms hypervisor_id=<hypervisor_id from response> to see discovered VMs (inventory can take a few minutes).",
+			}
+		case "list_hypervisors", "get_hypervisor":
+			return []string{
+				"Call slide_agents operation=list_hypervisor_vms hypervisor_id=<id> to see its VMs and which are protected.",
+			}
+		case "list_hypervisor_vms", "get_hypervisor_vm":
+			return []string{
+				"To back up an unprotected VM, confirm with the user (it creates a billable agent), then call slide_agents operation=protect_vm hypervisor_id=" + get("hypervisor_id") + " vm_id=<vm_id>.",
+			}
+		case "protect_vm", "create_nas":
+			return []string{
+				"Call slide_agents operation=get agent_id=<agent_id from response> to review the new agent's schedule and retention.",
+				"Start the first backup with slide_backups operation=start agent_id=<agent_id>.",
+			}
+		case "reset_services":
+			return []string{
+				"Call slide_agents operation=list_services agent_id=" + get("agent_id") + " to review the default service verification settings.",
+			}
+		}
 	case "slide_files":
 		switch op {
 		case "search":

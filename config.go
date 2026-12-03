@@ -198,6 +198,9 @@ func isReadOperation(toolName, op string) bool {
 		"list_images", "get_image", "browse_image",
 		"list_deleted",
 		"triage",
+		// slide_agents v1.53.0 hypervisor reads
+		"list_hypervisors", "get_hypervisor", "list_hypervisor_capable_agents",
+		"list_hypervisor_vms", "get_hypervisor_vm",
 		// slide_help operations
 		"getting_started", "examples", "glossary", "troubleshoot",
 		"list_prompts", "list_resources", "what_can_you_do", "debug":

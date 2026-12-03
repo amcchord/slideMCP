@@ -79,7 +79,7 @@ func getSnapshotsToolInfo() ToolInfo {
 			"'when was the last verified boot', or wants to inspect (not restore) historical recovery points. " +
 			"Operations: `list`, `list_deleted`, `get`, `get_service_verification` (Slide API v1.27.0 per-service results), " +
 			"`recent_for_agent` (last N days for a single agent, default 14 - the answer to \"what restore points do I have for X?\"; accepts agent_id OR name_hint). " +
-			"Get/list responses include verify_service_status.",
+			"Get/list responses include verify_service_status and verify_boot_duration_seconds (time to a successful boot verification).",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
 			"properties": props,

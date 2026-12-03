@@ -39,10 +39,13 @@ const nameResolverTTL = 15 * time.Minute
 // as a candidate name_hint instead of an ID.
 var slideIDPattern = regexp.MustCompile(`^[a-z]_[A-Za-z0-9]+$`)
 
+// hypervisorIDPattern matches hypervisor IDs (`hv_` prefix, v1.53.0).
+var hypervisorIDPattern = regexp.MustCompile(`^hv_[a-z0-9]{12}$`)
+
 // looksLikeSlideID is a cheap guard so an exact ID short-circuits
 // before we hit any cache or fuzzy logic.
 func looksLikeSlideID(s string) bool {
-	return slideIDPattern.MatchString(s)
+	return slideIDPattern.MatchString(s) || hypervisorIDPattern.MatchString(s)
 }
 
 // nameCandidate is one entry in the cache.
@@ -153,6 +156,20 @@ func fetchCandidates(kind string) ([]nameCandidate, error) {
 			out = append(out, nameCandidate{ID: c.ClientID, Name: c.Name, Kind: "client"})
 		}
 		return out, nil
+	case "hypervisor":
+		body, err := makeAPIRequest("GET", "/v1/hypervisor?limit=50", nil)
+		if err != nil {
+			return nil, err
+		}
+		var p PaginatedResponse[Hypervisor]
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, fmt.Errorf("parse hypervisors: %w", err)
+		}
+		out := make([]nameCandidate, 0, len(p.Data))
+		for _, h := range p.Data {
+			out = append(out, nameCandidate{ID: h.HypervisorID, Name: h.DisplayName, Kind: "hypervisor", Detail: h.State})
+		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("unknown resolution kind: %s", kind)
 }
@@ -216,7 +233,7 @@ func matchByName(candidates []nameCandidate, hint string) []nameCandidate {
 // dispatcher consumes it in HandleToolWithOperations.
 type ResolutionSpec struct {
 	IDKey string // e.g. "agent_id", "device_id", "client_id"
-	Kind  string // "agent" | "device" | "client"
+	Kind  string // "agent" | "device" | "client" | "hypervisor"
 }
 
 // resolveNameHint is the dispatcher-level helper. Behaviour:
