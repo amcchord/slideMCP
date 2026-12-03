@@ -266,6 +266,7 @@ func handleRecoveryUpdateImage(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	redactImageExportSecrets(img, args)
 	return formatSingle(img, args, formatCompact)
 }
 
