@@ -62,10 +62,10 @@ func getAdminToolInfo() ToolInfo {
 	return ToolInfo{
 		Name: "slide_admin",
 		Description: "Slide MCP - Slide account + user administration and Slide billing. " +
-			"REACH FOR THIS whenever the user mentions 'Slide users', 'who has access to Slide', 'add a user', " +
-			"'change alert email recipients', 'Slide account settings', any account-level admin task, " +
+			"REACH FOR THIS whenever the user mentions 'Slide users', 'who has access to Slide', " +
+			"'change alert email recipients', 'Slide account settings', " +
 			"or Slide billing: an invoice, credit memo, quote, subscription, or license count. " +
-			"Operations: `list_users`, `get_user`, `get_user_avatar` (returns a data: URL), " +
+			"Operations (users are read-only here; invite or remove users in Slide Console): `list_users`, `get_user`, `get_user_avatar` (returns a data: URL), " +
 			"`list_accounts`, `get_account`, `update_account` (currently just `alert_emails`); " +
 			"billing (read-only): `list_invoices`, `list_credit_memos`, `list_quotes` (open quotes), " +
 			"`list_subscriptions` (one entry per license, rolled up by SKU), and `get_invoice_pdf` / `get_credit_memo_pdf` / " +
