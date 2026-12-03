@@ -2108,3 +2108,38 @@ func TestSchemaConditionalsAreEnforced(t *testing.T) {
 	}
 	t.Logf("%d per-operation requirements checked", checked)
 }
+
+// TestSpecContractResources reads every slide:// resource against the spec
+// fake, so the rollup paths behind resources are held to the same contract.
+// slide://docs/openapi is skipped: it fetches the public spec itself.
+func TestSpecContractResources(t *testing.T) {
+	fake := newSpecFakeAPI(t, ToolsFull)
+	srv, err := buildMCPServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uris := []string{
+		resourceURIWelcome, resourceURIHelpGlossary, resourceURIHelpTroubleshoot,
+		resourceURIInventory, resourceURIHealth, resourceURIAlertsOpen, resourceURIAuditRecent,
+		resourceURILegacyContext,
+		"slide://client/c_0123456789ab", "slide://device/d_0123456789ab",
+		"slide://agent/a_0123456789ab", "slide://agent/a_0123456789ab/snapshots/recent",
+	}
+	for _, uri := range uris {
+		fake.reset()
+		req, _ := json.Marshal(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "method": "resources/read",
+			"params": map[string]interface{}{"uri": uri}})
+		resp := marshalRPCResponse(t, srv.HandleMessage(context.Background(), req))
+		if e, ok := resp["error"]; ok && e != nil {
+			t.Errorf("%s: %v", uri, e)
+		}
+		reqs, violations, egress := fake.snapshot()
+		for _, v := range violations {
+			t.Errorf("%s: %s", uri, v)
+		}
+		for _, e := range egress {
+			t.Errorf("%s tried to contact a non-Slide host: %s", uri, e)
+		}
+		t.Logf("%s: %d Slide API requests", uri, len(reqs))
+	}
+}
