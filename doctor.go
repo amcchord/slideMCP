@@ -235,7 +235,9 @@ To fix:
      permissions for the operations you use in safe/full mode).
   3. In Claude Desktop: Settings -> Extensions -> Slide Backup -> paste
      the new token and restart the extension.
-  4. From a shell: re-run with --api-key <NEW_TOKEN> or set SLIDE_API_KEY.
+  4. Claude Code, Codex, Cursor, VS Code or Windsurf: run
+     slide-mcp-server setup and paste the new token.
+  5. From a shell: re-run with --api-key <NEW_TOKEN> or set SLIDE_API_KEY.
 
 The token is stored by Claude Desktop and only forwarded to
 slide-mcp-server at launch.`) + "\n"

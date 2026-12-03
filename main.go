@@ -7,6 +7,8 @@ import (
 	"log"
 	"os"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 // Global configuration instance. Plumbed through tools_*.go via package
@@ -30,8 +32,24 @@ func main() {
 		// One-shot tool execution flags
 		cliOneShotTool = flag.String("tool", "", "Run a single tool then exit (e.g. --tool slide_overview)")
 		cliToolArgs    = flag.String("args", "", "JSON string with arguments for --tool (e.g. '{\"operation\":\"health\"}')")
+
+		runSetupFlag = flag.Bool("setup", false, "Run the setup wizard that connects Slide to Claude Code, Codex, Cursor, VS Code or Windsurf (same as `slide-mcp-server setup`; see `setup --help`)")
 	)
+	flag.Usage = func() {
+		out := flag.CommandLine.Output()
+		fmt.Fprintf(out, "%s %s: the Slide MCP server. AI apps start it for you.\n\n", ServerName, Version)
+		fmt.Fprintf(out, "First time? Connect Slide to your AI apps with:\n  %s setup\n\nFlags:\n", ServerName)
+		flag.PrintDefaults()
+	}
+
+	// `setup` (or --setup anywhere) runs the setup wizard with its own flags.
+	if setupArgs, ok := setupInvocation(os.Args[1:]); ok {
+		os.Exit(runSetupCommand(setupArgs, false))
+	}
 	flag.Parse()
+	if *runSetupFlag {
+		os.Exit(runSetupCommand(flag.Args(), false))
+	}
 
 	if *showVersion {
 		fmt.Printf("%s version %s\n", ServerName, Version)
@@ -67,17 +85,14 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if config.APIKey == "" && !*runDoctorFlag && !*runDebugFlag {
-		log.Fatalf(`Error: Slide API token not provided.
-
-Use one of:
-  - Pass --api-key <token>
-  - Set the SLIDE_API_KEY environment variable
-  - Configure the token in Claude Desktop's Slide Backup extension settings
-
-Generate a token at https://console.slide.tech under My Settings -> API Tokens.
-
-To diagnose without a token: slide-mcp-server --debug`)
+	// No token: a person who started the program by hand (double-click, or
+	// typed with no arguments) gets the setup wizard; an AI app gets a
+	// working server in "setup needed" mode whose tools explain how to
+	// connect (setup_mode.go) instead of a crashed extension.
+	setupNeeded := config.APIKey == "" && !*runDoctorFlag && !*runDebugFlag
+	if setupNeeded && len(os.Args) == 1 && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprintln(os.Stderr, "No Slide API token is set up yet, so let's run setup. (AI apps start this program for you; you only need to run setup once.)")
+		os.Exit(runSetupCommand(nil, true))
 	}
 
 	APIBaseURL = config.BaseURL
@@ -108,19 +123,25 @@ To diagnose without a token: slide-mcp-server --debug`)
 			}
 		}
 		if err := runOneShotTool(*cliOneShotTool, argsMap); err != nil {
-			log.Fatal(err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		return
 	}
 
 	log.Printf("Slide MCP Server v%s starting (mode=%s)...", Version, config.ToolsMode)
+	if setupNeeded {
+		stderrLogger.Println("slide-mcp-server: no Slide API token is configured, so the server is starting in setup-needed mode: " +
+			"slide_help works and every other tool explains how to connect. Fix: paste a token in Claude Desktop -> Settings -> Extensions -> Slide Backup, " +
+			"or run `slide-mcp-server setup` (other apps), or set SLIDE_API_KEY.")
+	}
 
 	// Validate the API token in the background so we never block the MCP
 	// initialize handshake on a network round-trip to Slide. The goroutine
 	// only logs to stderr - it can NEVER kill the process. If the token
 	// is bad, each tool call surfaces the same friendly auth error via
 	// APIError, and the warning lands in Claude Desktop's extension log.
-	if !*skipValidation {
+	if !*skipValidation && !setupNeeded {
 		go runStartupValidation()
 	}
 

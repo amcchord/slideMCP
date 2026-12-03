@@ -134,6 +134,9 @@ func adaptToolHandler(name string, handler ToolHandler) server.ToolHandlerFunc {
 		if !config.IsToolAllowed(name) {
 			return mcp.NewToolResultErrorf("tool '%s' not available in '%s' mode", name, config.ToolsMode), nil
 		}
+		if !slideConnected() && name != "slide_help" {
+			return mcp.NewToolResultError(notConnectedMessage()), nil
+		}
 		args, cancel := withToolCallContext(ctx, req.GetArguments())
 		defer cancel()
 		text, err := handler(args)
