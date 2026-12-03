@@ -6,6 +6,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strconv"
+	"time"
 )
 
 func handleSnapshotsTool(args map[string]interface{}) (string, error) {
@@ -55,7 +58,7 @@ func getSnapshotsToolInfo() ToolInfo {
 		},
 		"days": map[string]interface{}{
 			"type":        "number",
-			"description": "Window in days for `recent_for_agent`. Default 14.",
+			"description": "Window in days for `recent_for_agent` (sent to the API as a backup-start-time filter). Default 14.",
 			"minimum":     1,
 			"maximum":     90,
 		},
@@ -93,6 +96,10 @@ func getSnapshotsToolInfo() ToolInfo {
 	}
 }
 
+// handleSnapshotsRecentForAgent lists one agent's snapshots whose backup
+// started in the last `days` days, newest first. The window is sent to the
+// API (backup_started_after), so pagination.next_offset pages through the
+// window rather than the agent's whole history.
 func handleSnapshotsRecentForAgent(args map[string]interface{}) (string, error) {
 	agentID, err := requireString(args, "agent_id")
 	if err != nil {
@@ -102,25 +109,47 @@ func handleSnapshotsRecentForAgent(args map[string]interface{}) (string, error) 
 	if !ok || days <= 0 {
 		days = 14
 	}
-	limit, _ := optionalInt(args, "limit")
-	if limit == 0 {
-		limit = 50
+	if days > 90 {
+		days = 90
 	}
-	endpoint := fmt.Sprintf("/v1/snapshot?agent_id=%s&limit=%d&sort_by=backup_start_time&sort_asc=false", agentID, limit)
-	data, err := makeAPIRequest("GET", endpoint, nil)
+	limit, ok := optionalInt(args, "limit")
+	if !ok || limit <= 0 || limit > slideMaxPageSize {
+		limit = slideMaxPageSize
+	}
+	sortBy := "backup_start_time"
+	if v, ok := args["sort_by"].(string); ok && v != "" {
+		sortBy = v
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	params := url.Values{
+		"agent_id":             {agentID},
+		"backup_started_after": {cutoff.Format(time.RFC3339)},
+		"limit":                {strconv.Itoa(limit)},
+		"sort_by":              {sortBy},
+		"sort_asc":             {"false"},
+	}
+	if offset, ok := optionalInt(args, "offset"); ok && offset > 0 {
+		params.Set("offset", strconv.Itoa(offset))
+	}
+	data, err := apiGetContext(requestContextFor(args), "/v1/snapshot?"+params.Encode())
 	if err != nil {
-		return "", err
+		return "", withTokenPermissionHint(err, "snapshot:read")
 	}
 	var p PaginatedResponse[Snapshot]
 	if err := json.Unmarshal(data, &p); err != nil {
 		return "", fmt.Errorf("parse snapshots: %w", err)
 	}
+	snapshots := p.Data
+	if snapshots == nil {
+		snapshots = []Snapshot{}
+	}
 	out := map[string]interface{}{
-		"agent_id":    agentID,
-		"window_days": days,
-		"snapshots":   p.Data,
-		"pagination":  p.Pagination,
-		"count":       len(p.Data),
+		"agent_id":     agentID,
+		"window_days":  days,
+		"window_start": cutoff.Format(time.RFC3339),
+		"snapshots":    snapshots,
+		"pagination":   p.Pagination,
+		"count":        len(snapshots),
 	}
 	return formatSingle(out, args, formatCompact)
 }

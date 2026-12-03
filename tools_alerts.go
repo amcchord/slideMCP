@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 func handleAlertsTool(args map[string]interface{}) (string, error) {
@@ -109,7 +110,7 @@ func getAlertsToolInfo() ToolInfo {
 			"'is anything broken on the Slide side', or asks what an alert type means. " +
 			"Operations: `list` (filters: device/agent/client/hypervisor/tenant, alert_type, category, priority, resolved, created_after/before), " +
 			"`get`, `update` (resolve/unresolve), " +
-			"`triage` (unresolved alerts worst-first by the API's priority, with counts by severity and category - the answer to \"what should I look at first?\"), " +
+			"`triage` (every page of unresolved alerts, up to 500, ranked worst-first by the API's priority then oldest first, with counts by severity and category; `limit` = how many ranked alerts to return - the answer to \"what should I look at first?\"), " +
 			"`list_types` / `get_type` (alert type catalog: meaning, category, default priority, what it applies to and how it auto-resolves).",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
@@ -154,8 +155,8 @@ func addAlertFilterParams(params url.Values, args map[string]interface{}) {
 
 // alertSeverity returns a rough priority hint based on the alert_type
 // taxonomy v1.27.0 introduced. Higher = more important. Since v1.53.0 the
-// API's own `priority` decides the severity bucket; this score only breaks
-// ties inside a bucket and covers alerts without a priority.
+// API's own `priority` decides the severity bucket; this score is only the
+// fallback label for alerts that arrive without a priority.
 func alertSeverity(alertType string) int {
 	switch alertType {
 	case "device_storage_space_critical":
@@ -205,15 +206,44 @@ func alertPriorityRank(priority string) int {
 	return 0
 }
 
+// triageMaxAlerts caps how many unresolved alerts triage pulls (10 pages).
+// Counts cover everything fetched; `limit` only bounds how many ranked
+// alerts are returned.
+const triageMaxAlerts = 500
+
+// triageMaxAlertFields caps each alert's alert_fields in triage output. Some
+// alert types embed a base64 boot-verification screenshot (100+ KB) there,
+// which would swamp the model's context; `slide_alerts get` returns the
+// full alert.
+const triageMaxAlertFields = 2000
+
+// truncateUTF8 cuts s to at most max bytes without splitting a rune.
+func truncateUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// handleAlertsTriage walks every page of unresolved alerts (up to
+// triageMaxAlerts), ranks them by the API's priority (falling back to an
+// alert-type heuristic when an alert has none), then oldest first, and
+// returns the worst `limit` (default 50) with counts over all of them.
 func handleAlertsTriage(args map[string]interface{}) (string, error) {
 	limit, _ := optionalInt(args, "limit")
-	if limit <= 0 || limit > 50 {
-		limit = 50 // the API caps limit at 50
+	if limit <= 0 {
+		limit = slideMaxPageSize
+	}
+	if limit > triageMaxAlerts {
+		limit = triageMaxAlerts
 	}
 
 	params := url.Values{}
 	params.Set("resolved", "false")
-	params.Set("limit", strconv.Itoa(limit))
 	if did, ok := args["device_id"].(string); ok && did != "" {
 		params.Set("device_id", did)
 	}
@@ -222,51 +252,59 @@ func handleAlertsTriage(args map[string]interface{}) (string, error) {
 	}
 	addAlertFilterParams(params, args)
 
-	data, err := makeAPIRequest("GET", "/v1/alert?"+params.Encode(), nil)
+	alerts, truncated, err := fetchPaginatedUpTo[Alert](requestContextFor(args), "/v1/alert?"+params.Encode(), triageMaxAlerts)
 	if err != nil {
-		return "", err
-	}
-	var p PaginatedResponse[Alert]
-	if err := json.Unmarshal(data, &p); err != nil {
-		return "", fmt.Errorf("parse alerts: %w", err)
+		return "", withTokenPermissionHint(err, permAlertRead)
 	}
 
 	type ranked struct {
 		Alert          Alert  `json:"alert"`
 		Severity       string `json:"severity"`
 		SeveritySource string `json:"severity_source"`
-		Score          int    `json:"score"`
 		AgeHours       int    `json:"age_hours"`
-		rank           int
+		// AlertFieldsTruncated: alert.alert_fields was cut to
+		// triageMaxAlertFields bytes; slide_alerts get has the full value.
+		AlertFieldsTruncated bool `json:"alert_fields_truncated,omitempty"`
+		rank                 int
+		created              time.Time
 	}
 	now := time.Now().UTC()
-	out := make([]ranked, 0, len(p.Data))
+	out := make([]ranked, 0, len(alerts))
 	bySeverity := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "informational": 0}
 	byCategory := map[string]int{}
-	for _, a := range p.Data {
-		score := alertSeverity(a.AlertType)
+	for _, a := range alerts {
 		label, source := a.Priority, "api_priority"
 		if label == "" {
-			label, source = alertSeverityLabel(score), "type_heuristic"
+			label, source = alertSeverityLabel(alertSeverity(a.AlertType)), "type_heuristic"
 		}
 		bySeverity[label]++
 		if a.Category != "" {
 			byCategory[a.Category]++
 		}
-		var ageHours int
-		if t, err := time.Parse(time.RFC3339, a.CreatedAt); err == nil {
-			ageHours = int(now.Sub(t).Hours())
+		r := ranked{Alert: a, Severity: label, SeveritySource: source, rank: alertPriorityRank(label)}
+		if len(a.AlertFields) > triageMaxAlertFields {
+			r.Alert.AlertFields = truncateUTF8(a.AlertFields, triageMaxAlertFields)
+			r.AlertFieldsTruncated = true
 		}
-		out = append(out, ranked{Alert: a, Severity: label, SeveritySource: source, Score: score, AgeHours: ageHours, rank: alertPriorityRank(label)})
+		if t, err := time.Parse(time.RFC3339, a.CreatedAt); err == nil {
+			r.created = t
+			r.AgeHours = int(now.Sub(t).Hours())
+		}
+		out = append(out, r)
 	}
+	// Worst priority first; within a priority the longest-open alert first.
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].rank != out[j].rank {
 			return out[i].rank > out[j].rank
 		}
-		if out[i].Score != out[j].Score {
-			return out[i].Score > out[j].Score
+		ci, cj := out[i].created, out[j].created
+		if !ci.Equal(cj) {
+			if ci.IsZero() || cj.IsZero() {
+				return !ci.IsZero()
+			}
+			return ci.Before(cj)
 		}
-		return out[i].AgeHours > out[j].AgeHours
+		return out[i].Alert.AlertID < out[j].Alert.AlertID
 	})
 
 	summary := map[string]interface{}{
@@ -275,13 +313,19 @@ func handleAlertsTriage(args map[string]interface{}) (string, error) {
 		"by_category":  byCategory,
 		"generated_at": now.Format(time.RFC3339),
 	}
-	if p.Pagination.NextOffset != nil {
+	shown := out
+	if len(shown) > limit {
+		shown = shown[:limit]
+		summary["shown"] = len(shown)
+		summary["shown_note"] = fmt.Sprintf("Showing the %d worst of %d unresolved alerts; counts cover all of them. Narrow with priority/category/client_id filters to see the rest.", len(shown), len(out))
+	}
+	if truncated {
 		summary["more_unresolved"] = true
-		summary["note"] = fmt.Sprintf("Only the %d most recent unresolved alerts were ranked; narrow with priority/category/client_id filters or page with slide_alerts operation=list resolved=false.", len(out))
+		summary["note"] = fmt.Sprintf("More than %d unresolved alerts match; only the %d newest were counted and ranked. Narrow with priority/category/client_id filters or page with slide_alerts operation=list resolved=false.", triageMaxAlerts, len(out))
 	}
 	resp := map[string]interface{}{
 		"summary": summary,
-		"alerts":  out,
+		"alerts":  shown,
 	}
 	return formatSingle(resp, args, formatCompact)
 }

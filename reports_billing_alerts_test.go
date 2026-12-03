@@ -582,6 +582,10 @@ func TestAlertTypesAndFiltersHTTP(t *testing.T) {
 
 func TestAlertTriageRanksByAPIPriority(t *testing.T) {
 	srv, requests := recordingServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]interface{}) {
+		if r.URL.Query().Get("offset") == "3" { // triage walks every page
+			writeJSON(w, 200, `{"pagination":{},"data":[]}`)
+			return
+		}
 		writeJSON(w, 200, `{"pagination":{"next_offset":3},"data":[
 			{"alert_id":"al_medium00000","alert_type":"agent_backup_failed","alert_fields":"","created_at":"2026-11-01T00:00:00Z","resolved":false,"priority":"medium","category":"backup"},
 			{"alert_id":"al_critical000","alert_type":"device_out_of_date","alert_fields":"","created_at":"2026-11-02T00:00:00Z","resolved":false,"priority":"critical","category":"appliance"},
@@ -617,7 +621,7 @@ func TestAlertTriageRanksByAPIPriority(t *testing.T) {
 	if !reflect.DeepEqual(order, want) {
 		t.Errorf("triage order = %v, want %v", order, want)
 	}
-	if resp.Summary.BySeverity["critical"] != 1 || resp.Summary.ByCategory["backup"] != 1 || !resp.Summary.MoreUnresolved {
+	if resp.Summary.BySeverity["critical"] != 1 || resp.Summary.ByCategory["backup"] != 1 || resp.Summary.MoreUnresolved {
 		t.Errorf("unexpected triage summary: %+v", resp.Summary)
 	}
 	q := requests()[0].Query
