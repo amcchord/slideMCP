@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -651,17 +652,21 @@ func enrichWithClientName(data interface{}) interface{} {
 	}
 }
 
-// makeAPIRequest is the shared Slide API helper. Handles:
-//   - Retry-After-aware 429 backoff (header preferred, exponential fallback).
-//   - Single retry on transient 5xx (502, 503, 504).
-//   - Structured APIError with status + endpoint + truncated body so the
-//     LLM can reason about the failure instead of getting a wall of HTML.
+// makeAPIRequest is the shared Slide API helper for call sites that have no
+// tool-call context (startup probes, caches). Inside a tool handler prefer
+// makeAPIRequestContext(requestContext(args), ...) so host cancellation and
+// the per-tool deadline apply. Both paths handle:
+//   - Retry-After-aware 429 backoff for Slide's ordinary rate limit only.
+//   - Single retry on transient 5xx (502, 503 honouring Retry-After, 504)
+//     for idempotent methods.
+//   - A structured APIError carrying status, error codes, and the token
+//     permission the endpoint needs, so the LLM can reason about the failure.
 func makeAPIRequest(method, endpoint string, body []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), apiOperationTimeout)
-	defer cancel()
-	return makeAPIRequestContext(ctx, method, endpoint, body)
+	return makeAPIRequestContext(context.Background(), method, endpoint, body)
 }
 
+// makeAPIRequestContext is makeAPIRequest bounded by ctx as well as the
+// per-request apiOperationTimeout.
 func makeAPIRequestContext(ctx context.Context, method, endpoint string, body []byte) ([]byte, error) {
 	responseBody, _, err := makeAPIRequestAcceptContext(ctx, method, endpoint, body, jsonAccept)
 	return responseBody, err
@@ -670,43 +675,111 @@ func makeAPIRequestContext(ctx context.Context, method, endpoint string, body []
 // jsonAccept is the Accept header for ordinary JSON endpoints.
 const jsonAccept = "application/json"
 
+// maxAPIRetries bounds 429 retries; transient 5xx get at most one retry.
+const maxAPIRetries = 3
+
 // makeAPIRequestAcceptContext is the shared retry loop behind every Slide
 // API call. It also serves non-JSON endpoints (billing PDFs) through the
 // same auth / retry / User-Agent path: pass the desired Accept header and
 // it returns the raw response bytes plus the response Content-Type.
 func makeAPIRequestAcceptContext(ctx context.Context, method, endpoint string, body []byte, accept string) ([]byte, string, error) {
-	const maxRetries = 3
-	retryable := isIdempotentHTTPMethod(method)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := validateEndpointPath(endpoint); err != nil {
+		return nil, "", err
+	}
+	// Each request keeps its own upper bound, nested inside any tool-call
+	// deadline the caller passed in.
+	ctx, cancel := context.WithTimeout(ctx, apiOperationTimeout)
+	defer cancel()
 
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		responseBody, contentType, statusCode, retryAfter, err := performAPIRequestOnce(ctx, method, endpoint, body, accept)
+	idempotent := isIdempotentHTTPMethod(method)
+	for attempt := 0; ; attempt++ {
+		responseBody, contentType, statusCode, _, err := performAPIRequestOnce(ctx, method, endpoint, body, accept)
 		if err == nil {
 			return responseBody, contentType, nil
 		}
-
-		switch {
-		case retryable && statusCode == 429 && attempt < maxRetries:
-			wait := retryAfter
-			if wait <= 0 {
-				wait = time.Duration(1<<attempt) * time.Second
-			}
-			if wait > maxRetryAfter {
-				wait = maxRetryAfter
-			}
-			if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
-				return nil, "", fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
-			}
-			continue
-		case retryable && (statusCode == 0 || statusCode == 502 || statusCode == 503 || statusCode == 504) && attempt < 1:
-			if sleepErr := retrySleep(ctx, 500*time.Millisecond); sleepErr != nil {
-				return nil, "", fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
-			}
-			continue
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			apiErr.Attempts = attempt + 1
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, "", fmt.Errorf("Slide API %s %s canceled: %w", method, endpoint, ctxErr)
 		}
 
-		return nil, "", err
+		wait, retry := retryDelay(statusCode, apiErr, idempotent, attempt)
+		if !retry {
+			return nil, "", err
+		}
+		// Sleeping past the deadline only converts a useful API error into a
+		// generic "context deadline exceeded"; surface the real error instead.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
+			return nil, "", err
+		}
+		if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
+			return nil, "", fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
+		}
 	}
-	return nil, "", fmt.Errorf("unexpected error in retry logic")
+}
+
+// retryDelay decides whether a failed attempt is retried and how long to
+// wait first. Policy (see the "Rate limiting" section of docs/openapi.json):
+//
+//   - 429 err_rate_limit_exceeded is Slide's ordinary per-token rate limit.
+//     The request was not processed, so it is retried for every method
+//     (POST/PATCH included) after the full Retry-After.
+//   - Any other 429 (err_report_send_limit_reached,
+//     err_saas_restore_volume_paused, ...) is a long limit whose
+//     Retry-After can be hours. It is retried only when Retry-After is
+//     within maxRetryAfter; otherwise the error surfaces with the wait.
+//   - 503 honours Retry-After (within maxRetryAfter) for idempotent methods;
+//     502/504 and transport failures get one short retry, idempotent only.
+func retryDelay(statusCode int, apiErr *APIError, idempotent bool, attempt int) (time.Duration, bool) {
+	if apiErr == nil {
+		// Transport failure before any HTTP status (connection reset, DNS).
+		return 500 * time.Millisecond, statusCode == 0 && idempotent && attempt < 1
+	}
+	switch apiErr.StatusCode {
+	case http.StatusTooManyRequests:
+		if attempt >= maxAPIRetries {
+			return 0, false
+		}
+		ra := apiErr.RetryAfter
+		switch {
+		case apiErr.HasCode(codeRateLimitExceeded):
+			if ra <= 0 {
+				ra = backoffDelay(attempt)
+			}
+			return ra, true
+		case ra > 0:
+			return ra, ra <= maxRetryAfter
+		case len(apiErr.Codes) == 0:
+			// No code and no Retry-After: treat as the ordinary limit.
+			return backoffDelay(attempt), true
+		}
+		return 0, false
+	case http.StatusServiceUnavailable:
+		if !idempotent || attempt >= 1 {
+			return 0, false
+		}
+		if ra := apiErr.RetryAfter; ra > 0 {
+			return ra, ra <= maxRetryAfter
+		}
+		return 500 * time.Millisecond, true
+	case http.StatusBadGateway, http.StatusGatewayTimeout:
+		return 500 * time.Millisecond, idempotent && attempt < 1
+	}
+	return 0, false
+}
+
+// backoffDelay is the exponential fallback when Slide sends no Retry-After.
+func backoffDelay(attempt int) time.Duration {
+	d := time.Duration(1<<attempt) * time.Second
+	if d > maxRetryAfter {
+		d = maxRetryAfter
+	}
+	return d
 }
 
 func isIdempotentHTTPMethod(method string) bool {
@@ -729,35 +802,204 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// APIError is the typed error returned by performSingleAPIRequest.
+// Slide API error codes the request layer and diagnostics act on.
+const (
+	codeRateLimitExceeded       = "err_rate_limit_exceeded"
+	codeUnauthorized            = "err_unauthorized"
+	codeInsufficientPermissions = "err_insufficient_permissions"
+	codeSaasTenantRestricted    = "err_saas_tenant_restricted"
+	codePaymentRequired         = "err_payment_required"
+)
+
+// APIError is the typed error returned for every non-2xx Slide response.
 // It carries enough structured detail that handlers can decide whether to
-// surface "your token is invalid" vs "Slide is having a bad day" to the LLM.
+// surface "your token expired" vs "the token lacks a permission" vs "Slide
+// is having a bad day" to the LLM.
 type APIError struct {
 	Method     string
 	Endpoint   string
 	StatusCode int
 	Body       string
+
+	// Parsed from the Slide error envelope {"codes":[],"message":"","details":[]}.
+	// Empty when the body is not that JSON shape (proxies, HTML pages).
+	Codes   []string
+	Message string
+	Details []string
+
+	// RetryAfter is the parsed Retry-After header; ReceivedAt anchors it so
+	// a long wait can be reported as a wall-clock time.
+	RetryAfter time.Duration
+	ReceivedAt time.Time
+	// Attempts is how many times the request was sent (set by the retry loop).
+	Attempts int
+}
+
+// newAPIError builds an APIError and parses Slide's error envelope.
+func newAPIError(method, endpoint string, status int, body []byte, retryAfter time.Duration) *APIError {
+	e := &APIError{
+		Method:     method,
+		Endpoint:   endpoint,
+		StatusCode: status,
+		Body:       string(body),
+		RetryAfter: retryAfter,
+		ReceivedAt: time.Now(),
+		Attempts:   1,
+	}
+	var envelope struct {
+		Codes   []string `json:"codes"`
+		Message string   `json:"message"`
+		Details []string `json:"details"`
+	}
+	if json.Unmarshal(body, &envelope) == nil {
+		e.Codes, e.Message, e.Details = envelope.Codes, envelope.Message, envelope.Details
+	}
+	return e
+}
+
+// HasCode reports whether Slide's error envelope lists code.
+func (e *APIError) HasCode(code string) bool {
+	for _, c := range e.Codes {
+		if c == code {
+			return true
+		}
+	}
+	return false
+}
+
+// Permission is the scoped-token permission the endpoint requires according
+// to docs/openapi.json ("" when unknown).
+func (e *APIError) Permission() string {
+	return requiredPermission(e.Method, e.Endpoint)
 }
 
 func (e *APIError) Error() string {
-	hint := ""
+	var b strings.Builder
+	fmt.Fprintf(&b, "Slide API %s %s -> %d", e.Method, e.Endpoint, e.StatusCode)
+	if len(e.Codes) > 0 {
+		b.WriteString(" " + strings.Join(e.Codes, ", "))
+	}
+	if summary := e.summary(); summary != "" {
+		b.WriteString(": " + summary)
+	}
+	if hint := e.hint(); hint != "" {
+		b.WriteString(" (" + hint + ")")
+	}
+	return b.String()
+}
+
+// summary is Slide's message + details when the body is the documented
+// error envelope (codes present), otherwise a bounded excerpt of the raw body.
+func (e *APIError) summary() string {
+	var s string
+	if len(e.Codes) > 0 {
+		parts := make([]string, 0, 1+len(e.Details))
+		if e.Message != "" {
+			parts = append(parts, e.Message)
+		}
+		parts = append(parts, e.Details...)
+		s = strings.Join(parts, "; ")
+	} else {
+		// Not the documented envelope: keep the raw body so nothing is lost.
+		s = strings.TrimSpace(e.Body)
+	}
+	s = redactSensitive(s)
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
+}
+
+// hint turns the status + error codes into the next action for the user.
+func (e *APIError) hint() string {
+	perm := e.Permission()
+	needs := ""
+	if perm != "" {
+		needs = fmt.Sprintf(" `%s`", perm)
+	}
 	switch e.StatusCode {
-	case 401:
-		hint = " (your Slide API token was rejected. Generate a fresh one at https://console.slide.tech under My Settings -> API Tokens, then update Claude Desktop's Slide Backup extension settings or restart with --api-key <new>. Run `slide-mcp-server --doctor` to verify.)"
-	case 403:
-		hint = " (the Slide API rejected this request as forbidden. Either your token doesn't have access to this resource, or your user role lacks the required permission. Check user role in https://console.slide.tech.)"
-	case 404:
-		hint = e.idPrefixHint() + " (the referenced ID does not exist, has been deleted, or is not visible to the current token)"
-	case 429:
-		hint = " (rate limited; the server retried per Retry-After but still failed. Try again in a few seconds.)"
-	case 500, 502, 503, 504:
-		hint = " (Slide API server-side error; check https://status.slide.tech for an active incident, otherwise retry.)"
+	case http.StatusUnauthorized:
+		return "Slide rejected the API token: it is invalid, revoked or expired (permission-scoped tokens expire after 90 days by default), " +
+			"or the token's user role does not include the permission this endpoint needs" + needs + ". " +
+			"If other Slide tools work with this token, the role is the cause; otherwise create a new token in Slide Console -> My Settings -> API Tokens " +
+			"and update the Slide Backup extension settings (or --api-key / SLIDE_API_KEY)."
+	case http.StatusForbidden:
+		switch {
+		case e.HasCode(codeSaasTenantRestricted):
+			return "the API token's user role cannot access this SaaS tenant's client; no token permission fixes this - use a token created by a user whose role can access that client"
+		case e.HasCode(codeInsufficientPermissions):
+			if perm == "" {
+				return "the API token is valid but was not granted the permission this request needs; create a token that includes it in Slide Console -> My Settings -> API Tokens"
+			}
+			return fmt.Sprintf("the API token is valid but was not granted the `%s` permission this request needs; create a token that includes it in Slide Console -> My Settings -> API Tokens, choosing permissions that match the server's tools mode", perm)
+		}
+		return "Slide refused this request: the token or its user role cannot access this resource" + permissionClause(perm)
+	case http.StatusPaymentRequired:
+		return "the account has unpaid invoices, so Slide has paused changes; reads keep working. Pay them in Slide Console -> Billing -> Invoices"
+	case http.StatusNotFound:
+		return strings.TrimSpace(e.idPrefixHint() + " the referenced ID does not exist, has been deleted, or is not visible to the current token")
+	case http.StatusTooManyRequests:
+		if e.HasCode(codeRateLimitExceeded) || (len(e.Codes) == 0 && e.RetryAfter <= maxRetryAfter) {
+			retried := ""
+			if e.Attempts > 1 {
+				retried = fmt.Sprintf(" after %d attempts", e.Attempts)
+			}
+			wait := "a few seconds"
+			if e.RetryAfter > 0 {
+				wait = humanDuration(e.RetryAfter)
+			}
+			return fmt.Sprintf("rate limited by Slide%s; each token gets bursts of 50 requests refilling at 10 per second - wait %s and try again", retried, wait)
+		}
+		if e.RetryAfter > 0 {
+			until := e.ReceivedAt.Add(e.RetryAfter).UTC().Format("2006-01-02 15:04 MST")
+			return fmt.Sprintf("Slide paused this until %s (about %s from when it answered); do not retry before then", until, humanDuration(e.RetryAfter))
+		}
+		return "Slide is limiting this operation; check the error code before retrying"
+	case http.StatusServiceUnavailable:
+		if e.RetryAfter > 0 {
+			until := e.ReceivedAt.Add(e.RetryAfter).UTC().Format("2006-01-02 15:04:05 MST")
+			return fmt.Sprintf("Slide is temporarily unavailable for this request and asked to retry after %s (in about %s)", until, humanDuration(e.RetryAfter))
+		}
+		return "Slide API server-side error; check https://status.slide.tech for an active incident, otherwise retry"
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
+		return "Slide API server-side error; check https://status.slide.tech for an active incident, otherwise retry"
 	}
-	body := redactSensitive(e.Body)
-	if len(body) > 300 {
-		body = body[:300] + "..."
+	return ""
+}
+
+func permissionClause(perm string) string {
+	if perm == "" {
+		return ""
 	}
-	return fmt.Sprintf("Slide API %s %s -> %d%s: %s", e.Method, e.Endpoint, e.StatusCode, hint, body)
+	return fmt.Sprintf(" (this endpoint needs the token permission `%s`)", perm)
+}
+
+// humanDuration renders a wait such as "45 seconds", "12 minutes" or
+// "3 hours 5 minutes".
+func humanDuration(d time.Duration) string {
+	plural := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	switch {
+	case d < time.Minute:
+		secs := int(d.Round(time.Second) / time.Second)
+		if secs < 1 {
+			secs = 1
+		}
+		return plural(secs, "second")
+	case d < time.Hour:
+		return plural(int(d.Round(time.Minute)/time.Minute), "minute")
+	default:
+		h := int(d / time.Hour)
+		m := int((d % time.Hour).Round(time.Minute) / time.Minute)
+		if m == 0 {
+			return plural(h, "hour")
+		}
+		return plural(h, "hour") + " " + plural(m, "minute")
+	}
 }
 
 func redactSensitive(value string) string {
@@ -767,47 +1009,60 @@ func redactSensitive(value string) string {
 	return value
 }
 
-// idPrefixHint returns a short note about which tool a 404 endpoint
-// usually maps to, based on the trailing ID prefix in the endpoint. Cheap
-// to compute, surprisingly helpful for novices ("you passed an `a_` ID
-// to a device endpoint").
+// idPrefixKinds maps Slide ID prefixes (docs/openapi.json *ID schemas) to a
+// human description used in 404 hints.
+var idPrefixKinds = map[string]string{
+	"a":     "an agent_id",
+	"act":   "an account_id",
+	"al":    "an alert_id",
+	"ape":   "an agent_passphrase_id",
+	"app":   "a SaaS application_id",
+	"aud":   "an audit_id",
+	"av":    "a SaaS asset_version_id",
+	"b":     "a backup_id",
+	"c":     "a client_id",
+	"d":     "a device_id",
+	"fr":    "a file_restore_id",
+	"frp":   "a file_restore_push_id",
+	"hv":    "a hypervisor_id",
+	"ie":    "an image_export_id",
+	"ipsec": "an ipsec_id",
+	"job":   "a SaaS backup_id or discovery_id",
+	"net":   "a network_id",
+	"pfw":   "a port_forward_id",
+	"rep":   "a report_id",
+	"res":   "a SaaS resource_id",
+	"rst":   "a SaaS restore_id",
+	"s":     "a snapshot_id",
+	"snp":   "a SaaS snapshot_id (recovery point)",
+	"tnt":   "a SaaS tenant_id",
+	"u":     "a user_id",
+	"v":     "a volume_id",
+	"virt":  "a virtual machine virt_id",
+	"vlan":  "a vlan_id",
+	"wgp":   "a wg_peer_id",
+}
+
+// idPrefixHint names the kind of the last ID in the endpoint path for 404
+// hints. Cheap to compute, surprisingly helpful for novices ("you passed an
+// `a_` ID to a device endpoint").
 func (e *APIError) idPrefixHint() string {
-	parts := strings.Split(strings.Trim(e.Endpoint, "/"), "/")
-	if len(parts) == 0 {
-		return ""
+	path := e.Endpoint
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
 	}
-	last := parts[len(parts)-1]
-	if i := strings.Index(last, "?"); i >= 0 {
-		last = last[:i]
-	}
-	if len(last) < 3 || last[1] != '_' {
-		return ""
-	}
-	switch last[:2] {
-	case "a_":
-		return " (an `a_` prefix is an agent_id - this 404 means the agent does not exist or is not visible to your token)"
-	case "d_":
-		return " (a `d_` prefix is a device_id - this 404 means the device does not exist or is not visible to your token)"
-	case "c_":
-		return " (a `c_` prefix is a client_id - this 404 means the client does not exist or is not visible to your token)"
-	case "s_":
-		return " (an `s_` prefix is a snapshot_id - this 404 means the snapshot does not exist, has been deleted, or is not visible to your token)"
-	case "v_":
-		return " (a `v_` prefix is a virtual-machine id - this 404 means the VM was deleted or never existed)"
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		seg := parts[i]
+		us := strings.IndexByte(seg, '_')
+		if us <= 0 || us == len(seg)-1 {
+			continue
+		}
+		if kind, ok := idPrefixKinds[seg[:us]]; ok {
+			return fmt.Sprintf("a `%s_` prefix is %s -", seg[:us], kind)
+		}
 	}
 	return ""
-}
-
-// performSingleAPIRequest performs a single API request without retry logic.
-// Returns (body, statusCode, retryAfter, err). retryAfter is parsed from the
-// Retry-After header when present so the caller can honor it precisely.
-func performSingleAPIRequest(method, endpoint string, body []byte) ([]byte, int, time.Duration, error) {
-	return performSingleAPIRequestContext(context.Background(), method, endpoint, body)
-}
-
-func performSingleAPIRequestContext(ctx context.Context, method, endpoint string, body []byte) ([]byte, int, time.Duration, error) {
-	responseBody, _, statusCode, retryAfter, err := performAPIRequestOnce(ctx, method, endpoint, body, jsonAccept)
-	return responseBody, statusCode, retryAfter, err
 }
 
 // performAPIRequestOnce is the single-attempt transport shared by JSON and
@@ -825,7 +1080,7 @@ func performAPIRequestOnce(ctx context.Context, method, endpoint string, body []
 	}
 
 	if err != nil {
-		return nil, "", 0, 0, fmt.Errorf("failed to create request: %w", err)
+		return nil, "", -1, 0, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -850,12 +1105,7 @@ func performAPIRequestOnce(ctx context.Context, method, endpoint string, body []
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, "", resp.StatusCode, retryAfter, &APIError{
-			Method:     method,
-			Endpoint:   endpoint,
-			StatusCode: resp.StatusCode,
-			Body:       string(responseBody),
-		}
+		return nil, "", resp.StatusCode, retryAfter, newAPIError(method, endpoint, resp.StatusCode, responseBody, retryAfter)
 	}
 
 	return responseBody, resp.Header.Get("Content-Type"), resp.StatusCode, retryAfter, nil

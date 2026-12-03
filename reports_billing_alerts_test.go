@@ -503,7 +503,7 @@ func TestBillingPDFDownload(t *testing.T) {
 	// IDs that could escape the URL path or download directory never reach the API.
 	before := len(requests())
 	_, err = handleAdminTool(map[string]interface{}{"operation": "get_credit_memo_pdf", "credit_memo_id": "../../etc/passwd"})
-	if err == nil || !strings.Contains(err.Error(), "invalid credit_memo id") {
+	if err == nil || !strings.Contains(err.Error(), "credit_memo_id") || !strings.Contains(err.Error(), "not a valid Slide ID") {
 		t.Fatalf("path-like id should be rejected, got %v", err)
 	}
 	if len(requests()) != before {

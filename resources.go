@@ -245,6 +245,10 @@ func extractIDFromURI(uri, prefix string) (string, error) {
 	if idx := strings.Index(rest, "/"); idx > 0 {
 		rest = rest[:idx]
 	}
+	// Same allowlist as tool arguments: the ID is interpolated into URLs.
+	if err := validateIDValue("id", rest); err != nil {
+		return "", fmt.Errorf("URI %q: %w", uri, err)
+	}
 	return rest, nil
 }
 

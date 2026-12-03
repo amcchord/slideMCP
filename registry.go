@@ -122,18 +122,20 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 // structuredContent) to the SDK. If the parse fails (which should never
 // happen for our handlers), we fall back to text-only - still valid per
 // spec, just won't satisfy outputSchema clients.
+//
+// The host's request context is threaded through as args[ctxArgKey] with
+// one per-tool deadline (toolCallTimeout), so a cancelled tools/call stops
+// issuing Slide requests. Handlers read it with requestContext(args).
 func adaptToolHandler(name string, handler ToolHandler) server.ToolHandlerFunc {
-	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if config.IsToolDisabled(name) {
 			return mcp.NewToolResultErrorf("tool '%s' is disabled", name), nil
 		}
 		if !config.IsToolAllowed(name) {
 			return mcp.NewToolResultErrorf("tool '%s' not available in '%s' mode", name, config.ToolsMode), nil
 		}
-		args := req.GetArguments()
-		if args == nil {
-			args = map[string]any{}
-		}
+		args, cancel := withToolCallContext(ctx, req.GetArguments())
+		defer cancel()
 		text, err := handler(args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil

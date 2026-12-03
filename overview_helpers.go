@@ -6,6 +6,7 @@ package main
 // reads rather than one API request per client and device.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -19,6 +20,13 @@ import (
 // pagination loops. The API caps limit at 50, so account-wide operations must
 // not silently treat the first page as the whole account.
 func fetchAllPaginated[T any](endpoint string) ([]T, error) {
+	return fetchAllPaginatedContext[T](context.Background(), endpoint)
+}
+
+// fetchAllPaginatedContext is fetchAllPaginated bounded by ctx (normally the
+// tool-call context from requestContext(args)), so a cancelled tools/call
+// stops paging.
+func fetchAllPaginatedContext[T any](ctx context.Context, endpoint string) ([]T, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parse paginated endpoint %q: %w", endpoint, err)
@@ -38,7 +46,7 @@ func fetchAllPaginated[T any](endpoint string) ([]T, error) {
 	for {
 		query.Set("offset", strconv.Itoa(offset))
 		u.RawQuery = query.Encode()
-		body, requestErr := makeAPIRequest("GET", u.String(), nil)
+		body, requestErr := makeAPIRequestContext(ctx, "GET", u.String(), nil)
 		if requestErr != nil {
 			return nil, requestErr
 		}

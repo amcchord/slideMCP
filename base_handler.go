@@ -28,9 +28,10 @@ type BaseToolConfig struct {
 // across all tool files by handling:
 // 1. Operation parameter extraction and validation
 // 2. Permission checking via config.IsOperationAllowed()
-// 3. Optional name_hint -> *_id resolution before dispatch
-// 4. Operation dispatch to specific handlers
-// 5. Standardized error handling
+// 3. Rejecting malformed *_id / path-parameter arguments (id_validation.go)
+// 4. Optional name_hint -> *_id resolution before dispatch
+// 5. Operation dispatch to specific handlers
+// 6. Standardized error handling
 func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interface{}) (string, error) {
 	operation, ok := args["operation"].(string)
 	if !ok {
@@ -44,6 +45,12 @@ func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interfa
 	handler, exists := toolConfig.Operations[operation]
 	if !exists {
 		return "", unknownOperationError(toolConfig.ToolName, operation, toolConfig.Operations)
+	}
+
+	// Every *_id (and other path-parameter) argument must look like a Slide
+	// ID before any handler interpolates it into a URL. See id_validation.go.
+	if err := validateIDArgs(args); err != nil {
+		return "", err
 	}
 
 	if spec, ok := toolConfig.Resolutions[operation]; ok {
