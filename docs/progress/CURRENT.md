@@ -14,6 +14,11 @@ _Last updated: 2026-12-03_
 
 ## Blockers / owner decisions
 
+- The one-line installers fetch `install.sh` / `install.ps1` from `main`
+  and the binary from the latest release, so they only reach their full
+  experience after PR #2 merges AND v5.2.0 is published (until then,
+  v5.1.0 installs with printed manual next steps).
+
 - Review and push/PR `claude/api-1.53-refresh` (owner).
 - Signed release (`./scripts/release-all-in-one.sh v5.2.0`) has not run;
   it needs Apple credentials and explicit authorization.
@@ -30,6 +35,11 @@ Open a PR from `claude/api-1.53-refresh` to `main`, let CI run (staticcheck,
 govulncheck, MCPB validation), then cut the signed v5.2.0 release.
 
 ## Known follow-ups
+
+- Exercise `install.ps1` and `setup` on a real Windows machine (CI covers
+  the installer against a fake release only).
+- Codex `mcp remove` syntax and VS Code `--add-mcp` replacement behaviour
+  were taken from docs, not run against real CLIs.
 
 - Thread the per-call context into the remaining CRUD wrappers (SaaS,
   reports, billing, `api_v127.go`, `api_audit.go`, `api_files.go`, most of

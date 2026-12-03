@@ -26,3 +26,26 @@ Append-only session history. Newest entries at the bottom.
 - **Production actions:** none. Live API use was read-only GETs with the
   demo key. Nothing pushed, no release cut.
 - **Next:** owner review -> PR -> CI -> signed release.
+
+## 2026-12-03 - Easy install: one-line installers + setup wizard
+
+- **Scope:** make installation and first use effortless for non-developers.
+- **Branches** (merged into `claude/api-1.53-refresh`, PR #2):
+  `claude/setup-wizard`, `claude/install-scripts`.
+- **What changed:** `install.sh` / `install.ps1` (checksum-verified,
+  no admin, upgrade in place, `--uninstall`); `slide-mcp-server setup`
+  wizard (hidden token prompt, live validation, detects Claude Code /
+  Codex / Cursor / VS Code / Windsurf, backs up and merges JSON configs,
+  points Claude Desktop at the `.mcpb`, `--yes/--hosts/--dry-run/--remove`);
+  no-token "setup needed" mode instead of a startup crash; README quick
+  start rewritten around three paths.
+- **Verification:** `go test -race`, lint, vulncheck, shellcheck,
+  `scripts/test-install.sh` 198/198 under sh and dash; live install of
+  the real v5.1.0 release into a temp dir (checksum verified, manual
+  fallback because v5.1.0 has no `setup`). Real host configs were never
+  touched (temp HOME + fake CLIs only). install.ps1 is verified only by
+  the new windows-latest CI job.
+- **Found:** Apple's /usr/bin/curl 8.14.1 exits 0 on HTTP 404 when
+  `--fail` is combined with `--retry`; install.sh checks the status code.
+- **Production actions:** none.
+
