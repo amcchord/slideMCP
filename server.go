@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -47,7 +52,28 @@ func runStdioServer() error {
 		return err
 	}
 	log.Printf("%s %s ready on stdio (mode=%s)", ServerName, Version, config.ToolsMode)
-	return server.ServeStdio(srv)
+
+	// Same as server.ServeStdio, but stdin is wrapped so tool calls the host
+	// already sent can finish when it closes stdin (see drainOnHostEOF).
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigChan)
+	go func() {
+		select {
+		case <-sigChan:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return serveStdio(ctx, srv, os.Stdin, os.Stdout)
+}
+
+// serveStdio runs the SDK stdio transport over in/out until in reaches EOF
+// or ctx is cancelled.
+func serveStdio(ctx context.Context, srv *server.MCPServer, in io.Reader, out io.Writer) error {
+	return server.NewStdioServer(srv).Listen(ctx, eofFlagReader{r: in}, out)
 }
 
 // serverInstructions is shown to clients in the initialize response and

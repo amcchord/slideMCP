@@ -8,6 +8,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,11 +43,50 @@ func withToolCallContext(parent context.Context, args map[string]interface{}) (m
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, toolCallTimeout)
+	base, stopBase := drainOnHostEOF(parent)
+	ctx, cancel := context.WithTimeout(base, toolCallTimeout)
 	out := make(map[string]interface{}, len(args)+1)
 	for k, v := range args {
 		out[k] = v
 	}
 	out[ctxArgKey] = ctx
-	return out, cancel
+	return out, func() {
+		cancel()
+		stopBase()
+	}
+}
+
+// stdinClosed records that the MCP host closed our stdin. The SDK cancels
+// every in-flight request context when input ends, which would abort tool
+// calls the host already sent (e.g. `printf '<requests>' | slide-mcp-server`).
+var stdinClosed atomic.Bool
+
+// drainOnHostEOF returns a context that follows parent's cancellation -
+// an explicit notifications/cancelled or a SIGINT/SIGTERM still stops the
+// call - except when the cancellation comes from the host closing stdin.
+// Then the call is allowed to finish (still bounded by toolCallTimeout)
+// and its response is written before the process exits.
+func drainOnHostEOF(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	stop := context.AfterFunc(parent, func() {
+		if !stdinClosed.Load() {
+			cancel()
+		}
+	})
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// eofFlagReader marks stdinClosed before handing io.EOF to the SDK, so the
+// flag is set before the SDK cancels in-flight requests.
+type eofFlagReader struct{ r io.Reader }
+
+func (e eofFlagReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		stdinClosed.Store(true)
+	}
+	return n, err
 }
