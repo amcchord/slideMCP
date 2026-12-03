@@ -1,5 +1,150 @@
 # Slide MCP Changes
 
+## 2026-12-03 - v5.2.0 - Slide API v1.53.0, Microsoft 365 SaaS Backup, and a security/correctness audit
+
+### Headline
+
+v5.2.0 brings the server from Slide API v1.27.0 to v1.53.0 (59 new
+endpoints) and fixes the results of a full end-to-end audit. The new
+`slide_saas` tool covers Slide SaaS Backup for Microsoft 365;
+hypervisors, NAS agents, client reports, billing, and the alert-type
+catalog land as operations on existing tools. A spec contract test now
+drives all 172 operations through the MCP server and checks every
+request against `docs/openapi.json`.
+
+### New Slide API coverage (v1.27.0 -> v1.53.0)
+
+- **`slide_saas` (new tool)** - Microsoft 365 SaaS Backup: tenants,
+  resources (mailboxes, OneDrive, SharePoint sites, groups/Teams),
+  applications, backups and Discovery (start/cancel), recovery-point
+  browse (cursor paging) and search, asset history, Share Link download
+  links (expiry, redemption limits, revoke/revive), and cloud restores.
+  `name_hint` resolves tenants and resources (including by email).
+  `in_place_overwrite` restores require `full` mode.
+- **`slide_agents`** - Hyper-V agentless protection
+  (`list_hypervisor_capable_agents`, `connect_hypervisor`,
+  `list/get/update_hypervisor`, `list/get_hypervisor_vm`, `protect_vm`),
+  NAS backup of SMB shares (`create_nas`), `reset_services`, the
+  `agent_type` filter, agent mode, backup interval, alert thresholds,
+  and moving agents between clients. SMB passwords and passphrases are
+  never echoed.
+- **`slide_clients`** - per-client reports: create/update/delete,
+  schedules (get/set/update/delete), and `send_report` (requires an
+  explicit `report_id`; the assistant is told to confirm first).
+- **`slide_admin`** - read-only billing: invoices, credit memos, quotes,
+  subscriptions/licenses. PDFs are saved locally to `$SLIDE_DOWNLOAD_DIR`
+  (default `<user cache dir>/slide-mcp-server/downloads`, owner-only
+  permissions); the tool returns the path and SHA-256, never the bytes.
+- **`slide_alerts`** - `list_types` / `get_type` alert catalog; new
+  filters (client, hypervisor, tenant, type, category, priority, date
+  range); triage ranks by the API's priority.
+- **`slide_devices`** `multi_tenant`; **`slide_recovery`** `update_image`
+  (NFS/iSCSI exposure), `boot_mods: enable_slide_agent`, `disk_bus: ide`,
+  VM `purpose` / `vnc_enabled` / `force_boot_menu` / `passphrase`;
+  **`slide_files`** push `restore_location` (`in_place_overwrite`
+  requires `full`) and restore `passphrase`; snapshots report
+  `verify_boot_duration_seconds` and `verify_service_status`.
+- 403 errors name the token permission that is missing (Slide API
+  tokens can now be permission-scoped and expire after 90 days by
+  default).
+
+### Security and privacy (behaviour changes)
+
+- **No third-party egress by default.** `get_rdp_bookmark` returns the
+  `.rdp` content inline instead of uploading it to slide.recipes, and VM
+  responses no longer include a slide.recipes VNC viewer link carrying
+  the VNC password. Both helpers return only with `--external-helpers`
+  / `SLIDE_EXTERNAL_HELPERS=1` (the VNC link also needs
+  `include_secrets=true`). The unreferenced `scripts/slide-mcp-bridge.js`,
+  which sent the API key to slide.recipes, is deleted.
+- **Secrets are redacted** from tool output unless a call passes
+  `include_secrets=true`: VM `vnc_password`, image-export SMB
+  `password`, WireGuard private keys and `.conf` bodies, IPsec PSKs.
+  Creating or updating a WireGuard peer or IPsec connection still
+  returns its own credential.
+- **Every ID is validated** before it is placed in an API URL, and the
+  request layer refuses dot-segments, `//`, and control characters.
+  Previously an ID such as `../../device/<id>/shutdown/reboot?` was sent
+  verbatim, and query parameters could be injected through IDs.
+- **Nothing is written to stdout from tool handlers** (a failed RDP
+  upload used to print a warning into the JSON-RPC stream).
+- **Permission-aware errors and diagnostics.** 401 is explained as an
+  invalid/expired token or a role without the permission; 403
+  `err_insufficient_permissions` names the exact permission (from
+  `permissions_gen.go`, generated from the spec); `err_saas_tenant_restricted`
+  and 402 have their own guidance. Startup validation and `--doctor`
+  check each permission separately instead of declaring the token
+  rejected on one 403. `--debug` no longer includes API response bodies,
+  the hostname, or full paths.
+- **Rate limits:** ordinary 429s are retried for every method after the
+  full `Retry-After`; long Slide pauses are reported with their resume
+  time instead of being retried; 503 honours `Retry-After` for reads.
+- **Cancellation:** each tool call has one 120-second deadline, and a
+  host's `notifications/cancelled` stops its Slide requests. Calls the
+  host already sent still finish if it simply closes stdin.
+- `tools_mode` is case/space-insensitive (a value like `Safe` used to
+  stop the extension from starting) and the API key is trimmed.
+
+### Fixed (from the audit)
+
+- **`boot_vm` NAT networking was impossible**: the `network_type` enum
+  (`network`, `network-isolated`) did not match the API
+  (`network-none`, `network-nat-shared`, `network-nat-isolated`,
+  `network-hostonly`, `bridge`, `network-id`), and the guided prompt
+  sent an invalid value. Present since v4.0.0.
+- **`delete_wg_peer` always returned 404** (wrong `wg_peer` path).
+- **`name_hint` only looked at the first 50 agents/devices/clients** and
+  could pick a substring match on page 1 over an exact match on page 2.
+  It now searches every page, and operations that change something act
+  only on an exact name match (partial matches return
+  `confirmation_required` with the candidate). Every response reports
+  what a hint resolved to in `_resolved`.
+- Rollups (`slide_overview`, `slide_backups status_for_*`,
+  `slide_snapshots recent_for_agent`, `slide_alerts triage`) page through
+  all results, use the API's server-side time and client filters, and
+  return `partial` + `errors[]` instead of silently reporting zeros when
+  a sub-request fails. `status_for_client` no longer mixes in other
+  clients' agents from multi-tenant boxes; `recent_for_agent` honours
+  `days`; backup status separates `canceled` from in-progress.
+- Delete operations return JSON (plain text made Claude.ai report
+  "Tool execution failed" for successful deletes).
+- WireGuard peer create/update no longer loses the one-time private key
+  when the follow-up network read fails.
+- The client-name cache requested an invalid page size and could fire
+  one failing request per list item; it now pages, backs off, and never
+  holds its lock across HTTP.
+- Enum and limit drift against the API (`sort_by`, `limit`, retention
+  1 month, `image_type` `vhdx-dynamic` / `vmdk-flat`, DR-network
+  parameters missing from schemas, `update_network` sending an
+  unsupported field), tool annotations derived from each tool's real
+  operations, wrong ID prefixes in LLM-facing text (VMs are `virt_`),
+  and descriptions advertising operations that did not exist.
+
+### MCP and dependencies
+
+- `github.com/mark3labs/mcp-go` v0.56.0 -> v1.7.0. Stateless MCP
+  `2026-07-28` clients are served via `server/discover`; the initialize
+  handshake still negotiates up to `2025-11-25`. Tools advertise a
+  top-level `title`; serverInfo has `title`/`websiteUrl`; `--debug`
+  reports SDK and protocol versions.
+- Go 1.26 minimum with `toolchain go1.27.4` (govulncheck reported
+  reachable standard-library vulnerabilities on older toolchains);
+  dependencies refreshed; release builds use `-trimpath`.
+- CI adds staticcheck and govulncheck; `make lint vulncheck` runs the
+  same pinned versions locally.
+- `fields` / `format` / `hints` now work on the recovery, file, device,
+  agent, admin, and client operations that build their own JSON.
+
+### Repository hygiene
+
+- Removed `test_scripts/` (scripts for tools retired in v3, a hard-coded
+  demo API token, and captured account report output) and stopped
+  tracking compiled binaries (`slide-mcp-server`, `release/`).
+- Refreshed `docs/openapi.json` to v1.53.0; removed the v2-era
+  `docs/TODO.md`; fixed stale paths in scripts and the docs index.
+- The smoke test no longer fails its handshake check once `tools/list`
+  exceeds the 64 KiB pipe buffer.
+
 ## 2026-07-18 - v5.1.0 - Reliability, cross-host contracts, and safe distribution
 
 ### Headline

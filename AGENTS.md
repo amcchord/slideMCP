@@ -263,9 +263,11 @@ go test ./...
 make verify-dxt        # if you touched anything build/manifest related
 ```
 
-The smoke test correctly distinguishes pure-code paths from live API
-paths failing on a stale token (skips with a warning rather than
-failing).
+The smoke test distinguishes pure-code paths from live API paths and
+skips per-endpoint 401/403 responses with the reason (scoped token,
+expired token, or a feature the account lacks) rather than failing.
+`make lint vulncheck` runs the same staticcheck/govulncheck versions as
+CI; `make generate` refreshes `permissions_gen.go` after a spec bump.
 
 ## What lives where
 

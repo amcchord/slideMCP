@@ -11,7 +11,7 @@ import (
 // and the `--version` flag.
 const (
 	ServerName = "slide-mcp-server"
-	Version    = "5.1.0"
+	Version    = "5.2.0"
 )
 
 // Permission tiers. v4.0.0 collapses the old four-tier system

@@ -96,6 +96,15 @@ The hint matched more than one entity. The response includes a
 `candidates` array with each match's id, name, and kind. Pick one and
 re-call the tool with the explicit `*_id` instead of `name_hint`.
 
+## "confirmation_required" from name_hint
+
+Operations that change something (start, pause, reboot, restore,
+delete, update, ...) act only on an exact name match. The hint matched
+one entity only partially (for example `sql` matched `SQL-PROD-01`),
+so nothing was changed. Confirm the `candidate` with the user, then
+re-call with its explicit `*_id`. Read operations still accept partial
+names.
+
 ## "Rate limited" or "Slide paused this until ..." (HTTP 429)
 
 Each token gets bursts of 50 requests, refilling at 10 per second. The

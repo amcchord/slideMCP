@@ -14,7 +14,7 @@ const sharedListEnvelopeSchema = `{
   "additionalProperties": true,
   "properties": {
     "data":       {"description": "Items in the current page (may be summary or detailed depending on the requested format).", "type": "array"},
-    "pagination": {"type": "object", "properties": {"next_offset": {"type": "integer"}, "total": {"type": "integer"}}},
+    "pagination": {"type": "object", "properties": {"next_offset": {"type": "integer"}}},
     "count":      {"type": "integer"}
   }
 }`

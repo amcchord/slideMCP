@@ -153,7 +153,7 @@ CLI flags override environment variables.
 | `--base-url` | `SLIDE_BASE_URL` | `https://api.slide.tech` |
 | `--tools` | `SLIDE_TOOLS` | `safe` |
 | `--disabled-tools` | `SLIDE_DISABLED_TOOLS` | none |
-| `--external-helpers` | `SLIDE_EXTERNAL_HELPERS=1` | off; enables the slide.recipes RDP download link and browser VNC viewer link, which send connection details to slide.recipes |
+| `--external-helpers` | `SLIDE_EXTERNAL_HELPERS=1` | off; enables the slide.recipes RDP download link and browser VNC viewer link, which send connection details to slide.recipes (the VNC link also needs `include_secrets=true` on the call because it embeds the VNC password) |
 | — | `SLIDE_DOWNLOAD_DIR` | `<user cache dir>/slide-mcp-server/downloads` (billing PDFs, owner-only permissions) |
 | `--doctor` | — | run checks and exit |
 | `--debug` | — | print a masked diagnostic bundle and exit |
@@ -195,8 +195,11 @@ git clone https://github.com/amcchord/slideMCP.git
 cd slideMCP
 make setup-dev
 make test
+make lint vulncheck
 make build
 ```
+
+`go.mod` requires Go 1.26 and pins `toolchain go1.27.4` so builds pick up the patched standard library; the `go` command downloads that toolchain automatically if needed.
 
 The API client tracks Slide API v1.53.0; the cached OpenAPI document is [docs/openapi.json](docs/openapi.json). Add new endpoint behavior as an operation on the closest existing meta-tool unless the workflow is better represented by an MCP Prompt or Resource.
 
