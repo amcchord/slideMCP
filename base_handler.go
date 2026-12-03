@@ -46,15 +46,20 @@ func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interfa
 		return "", unknownOperationError(toolConfig.ToolName, operation, toolConfig.Operations)
 	}
 
+	// _tool / _resolution are server-internal; never trust caller-supplied
+	// values for them.
+	delete(args, "_resolution")
+	delete(args, "_tool")
+
 	if spec, ok := toolConfig.Resolutions[operation]; ok {
-		hintResp, err := resolveNameHint(args, spec)
+		hintResp, err := resolveNameHintWithPolicy(args, spec, nameHintPolicyFor(toolConfig.ToolName, operation))
 		if err != nil {
 			return "", err
 		}
 		if hintResp != "" {
-			// Structured "no_match" / "ambiguous" response - surface as
-			// the tool's successful response so the LLM can paraphrase
-			// candidates back to the user.
+			// Structured "no_match" / "ambiguous" / "confirmation_required"
+			// response - surface as the tool's successful response so the
+			// LLM can paraphrase candidates back to the user.
 			return hintResp, nil
 		}
 	}
@@ -63,7 +68,14 @@ func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interfa
 	// without each handler having to thread it through.
 	args["_tool"] = toolConfig.ToolName
 
-	return handler(args)
+	out, err := handler(args)
+	if err != nil {
+		return out, err
+	}
+	// Every JSON-object response to a call that used name_hint says what
+	// the hint resolved to, including mutating operations whose handlers
+	// don't go through formatSingle / formatList.
+	return withResolvedBlock(out, args), nil
 }
 
 // CreateToolConfig is a helper function to create tool configurations more easily
