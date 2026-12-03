@@ -125,12 +125,6 @@ func (r *rollupErrors) add(source, permission string, err error) {
 	r.list = append(r.list, rollupError{Source: source, Message: err.Error()})
 }
 
-func (r *rollupErrors) empty() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.list) == 0
-}
-
 // apply marks out as partial and attaches the errors when any sub-request
 // failed. Successful rollups carry neither key.
 func (r *rollupErrors) apply(out map[string]interface{}) {

@@ -64,8 +64,6 @@ var (
 	reportSortFields  = []string{"id", "name", "client_name", "created"}
 )
 
-const defaultReportTemplateID = "slide_bcdr"
-
 // Token permissions (v1.53 scoped tokens) required by the report endpoints.
 const (
 	permReportRead   = "report:read"

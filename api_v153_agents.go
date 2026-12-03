@@ -109,7 +109,6 @@ var (
 	hypervisorSortValues             = []string{"hypervisor_id", "display_name", "last_seen", "created"}
 	hypervisorCapableAgentSortValues = []string{"agent_id", "display_name", "last_seen"}
 	hypervisorVMSortValues           = []string{"vm_id", "display_name", "power_state"}
-	agentListSortValues              = []string{"id", "hostname", "name"}
 )
 
 // -------------------------------------------------------------------------

@@ -578,12 +578,8 @@ func clientCacheState() (fresh, hasData bool, backoffErr error) {
 	return fresh, hasData, backoffErr
 }
 
-func refreshClientCache() error {
-	return refreshClientCacheContext(context.Background())
-}
-
-// refreshClientCacheContext is refreshClientCache bounded by ctx (normally
-// the tool-call context). A refresh aborted because ctx was cancelled is not
+// refreshClientCacheContext refreshes the cache under ctx (normally the
+// tool-call context). A refresh aborted because ctx was cancelled is not
 // recorded as a failure, so one cancelled call cannot start the backoff.
 func refreshClientCacheContext(ctx context.Context) error {
 	fresh, hasData, backoffErr := clientCacheState()

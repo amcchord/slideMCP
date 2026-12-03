@@ -172,9 +172,7 @@ func stringListArg(args map[string]interface{}, key string) ([]string, bool, err
 			out = append(out, s)
 		}
 	case string:
-		for _, part := range strings.Split(v, ",") {
-			out = append(out, part)
-		}
+		out = append(out, strings.Split(v, ",")...)
 	default:
 		return nil, true, fmt.Errorf("%s must be an array of strings", key)
 	}

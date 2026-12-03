@@ -234,14 +234,9 @@ const (
 	nameMatchID        = "id"
 )
 
-// matchByName applies the deterministic 3-tier matching: exact > prefix
-// > substring, returning the highest-quality non-empty tier.
-func matchByName(candidates []nameCandidate, hint string) []nameCandidate {
-	matches, _ := matchByNameTier(candidates, hint)
-	return matches
-}
-
-// matchByNameTier is matchByName plus the tier the matches came from.
+// matchByNameTier applies the deterministic 3-tier matching: exact >
+// prefix > substring, returning the highest-quality non-empty tier and the
+// tier the matches came from.
 // Every candidate is scanned before a tier is chosen, so ranking is over
 // the full candidate set rather than first-come.
 func matchByNameTier(candidates []nameCandidate, hint string) ([]nameCandidate, string) {
