@@ -145,6 +145,14 @@ run_one_shot "slide_alerts triage"          "slide_alerts"    '{"operation":"tri
 run_one_shot "slide_files restores"         "slide_files"     '{"operation":"list_restores","limit":3}'
 
 echo
+echo -e "${BLUE}v1.53 reports / billing / alert types (read-only)${NC}"
+# Scoped tokens may lack report:read / billing:read; a 403 naming the
+# missing permission is an acceptable outcome for these probes.
+run_one_shot "slide_clients list_reports"     "slide_clients"  '{"operation":"list_reports","limit":3}'        'err_insufficient_permissions'
+run_one_shot "slide_admin list_subscriptions" "slide_admin"    '{"operation":"list_subscriptions","limit":3}'  'err_insufficient_permissions'
+run_one_shot "slide_alerts list_types"        "slide_alerts"   '{"operation":"list_types"}'
+
+echo
 echo -e "${BLUE}v5 help / discovery surface${NC}"
 run_one_shot "slide_help getting_started"   "slide_help"      '{"operation":"getting_started"}'
 run_one_shot "slide_help examples"          "slide_help"      '{"operation":"examples"}'
@@ -183,6 +191,10 @@ HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}' \
     | "$SERVER_BINARY" 2>/dev/null || true)
 
+# tools/list now exceeds the 64 KiB pipe buffer: `echo | grep -q` exits on
+# the first match, echo takes SIGPIPE, and pipefail would turn a match into a
+# failure. Judge these pipelines by grep's status alone.
+set +o pipefail
 if echo "$HANDSHAKE_OUT" | grep -q 'slide-mcp-server' \
    && echo "$HANDSHAKE_OUT" | grep -q 'slide_help' \
    && echo "$HANDSHAKE_OUT" | grep -q 'slide_overview' \
@@ -200,6 +212,7 @@ else
     FAILED=$((FAILED + 1))
     FAILURES+=("MCP handshake: missing expected fields")
 fi
+set -o pipefail
 
 echo
 echo -e "${BLUE}--doctor self-check${NC}"
