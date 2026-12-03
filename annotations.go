@@ -16,133 +16,66 @@ package main
 
 import "github.com/mark3labs/mcp-go/mcp"
 
+// toolBehaviour is the per-tool hint set. TestToolAnnotationsMatchOperations
+// re-derives it from each tool's operation enum and the permission
+// classification in config.go, so keep the two in step:
+//   - readOnly only when every operation is a read (isReadOperation);
+//   - destructive when any operation is full-tier-only
+//     (isDestructiveOperation) or can overwrite live data;
+//   - idempotent only when no operation creates something new or sends
+//     anything (create_*, start, boot_vm, export_image, send_report...);
+//   - openWorld whenever the tool can reach the Slide API.
+type toolBehaviour struct {
+	readOnly, destructive, idempotent, openWorld bool
+}
+
+var toolBehaviours = map[string]toolBehaviour{
+	// Embedded docs, except `debug`, which probes the live Slide API.
+	"slide_help": {readOnly: true, idempotent: true, openWorld: true},
+
+	// Pure reads.
+	"slide_overview":                      {readOnly: true, idempotent: true, openWorld: true},
+	"slide_audit":                         {readOnly: true, idempotent: true, openWorld: true},
+	"slide_snapshots":                     {readOnly: true, idempotent: true, openWorld: true},
+	"list_all_clients_devices_and_agents": {readOnly: true, idempotent: true, openWorld: true},
+
+	// Reads + idempotent updates (resolve an alert, set account alert
+	// emails; billing PDFs are re-saved under the same name).
+	"slide_alerts": {idempotent: true, openWorld: true},
+	"slide_admin":  {idempotent: true, openWorld: true},
+
+	// Reads + creates, nothing deleted or overwritten.
+	"slide_backups": {openWorld: true},
+
+	// Deletes / poweroff / reboot (full mode), or writes that can replace
+	// live data (file push and SaaS restore_to_cloud in_place_overwrite,
+	// send_report emails recipients immediately).
+	"slide_clients":  {destructive: true, openWorld: true},
+	"slide_files":    {destructive: true, openWorld: true},
+	"slide_recovery": {destructive: true, openWorld: true},
+	"slide_devices":  {destructive: true, openWorld: true},
+	"slide_agents":   {destructive: true, openWorld: true},
+	"slide_saas":     {destructive: true, openWorld: true},
+}
+
 func annotationsForTool(name string) mcp.ToolAnnotation {
-	openWorld := true
-	switch name {
-	case "slide_help":
-		// Pure read, fully local content (markdown baked into the binary)
-		// for most operations. Never touches external state, so openWorld=false.
-		ro := true
-		idempotent := true
-		notOpenWorld := false
-		return mcp.ToolAnnotation{
-			Title:          humanTitle(name),
-			ReadOnlyHint:   &ro,
-			IdempotentHint: &idempotent,
-			OpenWorldHint:  &notOpenWorld,
-		}
-	case "slide_overview", "slide_audit", "list_all_clients_devices_and_agents":
-		// Pure read tools.
-		ro := true
-		idempotent := true
-		return mcp.ToolAnnotation{
-			Title:          humanTitle(name),
-			ReadOnlyHint:   &ro,
-			IdempotentHint: &idempotent,
-			OpenWorldHint:  &openWorld,
-		}
-	case "slide_clients":
-		// Client + report CRUD. Includes deletes (full mode only) and
-		// send_report, which emails the report's recipients immediately -
-		// so not idempotent, and conservatively destructive.
-		ro := false
-		destructive := true
-		idempotent := false
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			IdempotentHint:  &idempotent,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_snapshots", "slide_alerts", "slide_admin":
-		// Mostly read, with light mutation.
-		ro := false
-		destructive := false
-		idempotent := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			IdempotentHint:  &idempotent,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_files":
-		// Reads + restore-creation + push-back. Push-back is non-trivial
-		// (writes to a protected system), so destructiveHint=true.
-		ro := false
-		destructive := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_recovery":
-		// VM boot + image export + DR network changes. Pretty much
-		// every operation mutates external state.
-		ro := false
-		destructive := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_devices":
-		// Includes poweroff/reboot in `full` mode.
-		ro := false
-		destructive := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_agents":
-		// Includes delete_passphrase. Because annotations are tool-level and
-		// this is an operation-oriented meta-tool, advertise the conservative
-		// destructive hint even though most agent operations are reversible.
-		ro := false
-		destructive := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_saas":
-		// Mostly reads + reversible writes, but restore_to_cloud writes
-		// backup data into a live Microsoft 365 tenant (in_place_overwrite
-		// replaces live files), so advertise the conservative hint.
-		ro := false
-		destructive := true
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
-	case "slide_backups":
-		// Settings updates + backup-start. Reversible-ish.
-		ro := false
-		destructive := false
-		return mcp.ToolAnnotation{
-			Title:           humanTitle(name),
-			ReadOnlyHint:    &ro,
-			DestructiveHint: &destructive,
-			OpenWorldHint:   &openWorld,
-		}
+	b, ok := toolBehaviours[name]
+	if !ok {
+		// Unknown tool: conservative.
+		b = toolBehaviour{destructive: true, openWorld: true}
 	}
-	// Default conservative.
-	ro := false
-	destructive := false
-	return mcp.ToolAnnotation{
-		Title:           humanTitle(name),
-		ReadOnlyHint:    &ro,
-		DestructiveHint: &destructive,
-		OpenWorldHint:   &openWorld,
+	ro, destructive, idempotent, openWorld := b.readOnly, b.destructive, b.idempotent, b.openWorld
+	a := mcp.ToolAnnotation{
+		Title:          humanTitle(name),
+		ReadOnlyHint:   &ro,
+		IdempotentHint: &idempotent,
+		OpenWorldHint:  &openWorld,
 	}
+	// destructiveHint is only meaningful when readOnlyHint is false.
+	if !ro {
+		a.DestructiveHint = &destructive
+	}
+	return a
 }
 
 // humanTitle returns a friendly display title for a tool name.
