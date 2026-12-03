@@ -41,7 +41,21 @@ func annotationsForTool(name string) mcp.ToolAnnotation {
 			IdempotentHint: &idempotent,
 			OpenWorldHint:  &openWorld,
 		}
-	case "slide_snapshots", "slide_alerts", "slide_clients", "slide_admin":
+	case "slide_clients":
+		// Client + report CRUD. Includes deletes (full mode only) and
+		// send_report, which emails the report's recipients immediately -
+		// so not idempotent, and conservatively destructive.
+		ro := false
+		destructive := true
+		idempotent := false
+		return mcp.ToolAnnotation{
+			Title:           humanTitle(name),
+			ReadOnlyHint:    &ro,
+			DestructiveHint: &destructive,
+			IdempotentHint:  &idempotent,
+			OpenWorldHint:   &openWorld,
+		}
+	case "slide_snapshots", "slide_alerts", "slide_admin":
 		// Mostly read, with light mutation.
 		ro := false
 		destructive := false

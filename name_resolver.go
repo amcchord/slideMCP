@@ -1,6 +1,7 @@
 package main
 
-// Server-side fuzzy name resolution for agent_id / device_id / client_id.
+// Server-side fuzzy name resolution for agent_id / device_id / client_id
+// (and report_id, v1.53.0).
 //
 // Slide IDs are opaque (`a_xxxxxxxxxxxx`, `d_...`, `c_...`); operators
 // never know them. v5 lets every tool accept `name_hint` as an
@@ -38,6 +39,9 @@ const nameResolverTTL = 15 * time.Minute
 // well-known prefixes for the kinds we resolve; anything else is treated
 // as a candidate name_hint instead of an ID.
 var slideIDPattern = regexp.MustCompile(`^[a-z]_[A-Za-z0-9]+$`)
+
+// reportIDPattern matches report IDs (`rep_` prefix, v1.53.0).
+var reportIDPattern = regexp.MustCompile(`^rep_[a-z0-9]+$`)
 
 // looksLikeSlideID is a cheap guard so an exact ID short-circuits
 // before we hit any cache or fuzzy logic.
@@ -157,6 +161,21 @@ func fetchCandidates(kind string) ([]nameCandidate, error) {
 			out = append(out, nameCandidate{ID: c.ClientID, Name: c.Name, Kind: "client"})
 		}
 		return out, nil
+	case "report":
+		// Accounts can hold up to 500 reports, so walk every page. Each
+		// report matches by its own name or by its client's name.
+		reports, err := fetchAllPaginated[Report]("/v1/report?sort_by=name")
+		if err != nil {
+			return nil, err
+		}
+		out := make([]nameCandidate, 0, len(reports)*2)
+		for _, r := range reports {
+			out = append(out, nameCandidate{ID: r.ReportID, Name: r.Name, Kind: "report", Detail: "client: " + r.ClientName})
+			if r.ClientName != "" && !strings.EqualFold(r.ClientName, r.Name) {
+				out = append(out, nameCandidate{ID: r.ReportID, Name: r.ClientName, Kind: "report", Detail: "report: " + r.Name})
+			}
+		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("unknown resolution kind: %s", kind)
 }
@@ -220,7 +239,7 @@ func matchByName(candidates []nameCandidate, hint string) []nameCandidate {
 // dispatcher consumes it in HandleToolWithOperations.
 type ResolutionSpec struct {
 	IDKey string // e.g. "agent_id", "device_id", "client_id"
-	Kind  string // "agent" | "device" | "client"
+	Kind  string // "agent" | "device" | "client" | "report"
 }
 
 // resolveNameHint is the dispatcher-level helper. Behaviour:
@@ -247,7 +266,7 @@ func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp
 
 	// If someone passes a literal Slide ID through name_hint (e.g. they
 	// copy/paste from the inventory output), accept it.
-	if looksLikeSlideID(hint) {
+	if looksLikeSlideID(hint) || (spec.Kind == "report" && reportIDPattern.MatchString(hint)) {
 		args[spec.IDKey] = hint
 		return "", nil
 	}
@@ -333,6 +352,8 @@ func nameKindListCall(kind string) string {
 		return "slide_saas operation=list_tenants"
 	case strings.HasPrefix(kind, saasKindResource):
 		return fmt.Sprintf("slide_saas operation=list_resources (name matching scans at most %d resources; pass tenant_id to narrow)", saasResolverMaxPages*50)
+	case kind == "report":
+		return "slide_clients operation=list_reports"
 	}
 	return "slide_overview operation=inventory"
 }

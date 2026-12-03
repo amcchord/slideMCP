@@ -787,6 +787,14 @@ func TestTriggerVocabularyCoverage(t *testing.T) {
 		"onedrive",
 		"sharepoint",
 		"recovery point",
+		// v1.53.0: reports, billing, alert catalog
+		"client report",
+		"scheduled report",
+		"invoice",
+		"billing",
+		"subscription",
+		"license",
+		"alert type",
 	}
 
 	missing := []string{}

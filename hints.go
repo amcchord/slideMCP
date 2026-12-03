@@ -121,6 +121,36 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 				"For each critical alert, call slide_overview operation=for_device device_id=<the device> for context.",
 				"Mark an alert resolved with slide_alerts operation=update alert_id=<id> resolved=true (requires safe or full mode).",
 			}
+		case "list_types", "get_type":
+			return []string{
+				"To pause or resume one alert type on a protected system, call slide_agents operation=update_alert_config agent_id=<id> alert_type=<type> pause_for_minutes=<n> (or resume=true). always_on types cannot be paused.",
+			}
+		}
+	case "slide_clients":
+		switch op {
+		case "create_report":
+			return []string{
+				"The new report has no schedule. Add one with slide_clients operation=set_report_schedule report_id=<from response> frequency=monthly day_of_month=1 send_time=09:00 time_zone=<IANA zone> recipients=[...] enabled=true.",
+			}
+		case "set_report_schedule", "update_report_schedule":
+			return []string{
+				"schedule.next_send shows when it goes out. Only if the user explicitly asks to send it now: slide_clients operation=send_report report_id=" + get("report_id") + " (emails every recipient).",
+			}
+		}
+	case "slide_admin":
+		switch op {
+		case "list_invoices":
+			return []string{
+				"Save an invoice PDF locally with slide_admin operation=get_invoice_pdf invoice_id=<id>.",
+			}
+		case "list_credit_memos":
+			return []string{
+				"Save a credit memo PDF locally with slide_admin operation=get_credit_memo_pdf credit_memo_id=<id>.",
+			}
+		case "list_quotes":
+			return []string{
+				"Save a quote PDF locally with slide_admin operation=get_quote_pdf quote_id=<id>.",
+			}
 		}
 	case "slide_backups":
 		switch op {

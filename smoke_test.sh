@@ -151,6 +151,12 @@ run_one_shot "slide_saas list_resources"    "slide_saas"      '{"operation":"lis
 run_one_shot "slide_saas list_backups"      "slide_saas"      '{"operation":"list_backups","limit":3}'
 run_one_shot "slide_saas list_restores"     "slide_saas"      '{"operation":"list_restores","limit":3}'
 run_one_shot "slide_saas browse missing"    "slide_saas"      '{"operation":"browse"}'                                "application_id is required"
+echo -e "${BLUE}v1.53 reports / billing / alert types (read-only)${NC}"
+# Scoped tokens may lack report:read / billing:read; a 403 naming the
+# missing permission is an acceptable outcome for these probes.
+run_one_shot "slide_clients list_reports"     "slide_clients"  '{"operation":"list_reports","limit":3}'        'err_insufficient_permissions'
+run_one_shot "slide_admin list_subscriptions" "slide_admin"    '{"operation":"list_subscriptions","limit":3}'  'err_insufficient_permissions'
+run_one_shot "slide_alerts list_types"        "slide_alerts"   '{"operation":"list_types"}'
 
 echo
 echo -e "${BLUE}v5 help / discovery surface${NC}"
@@ -213,6 +219,7 @@ else
     FAILED=$((FAILED + 1))
     FAILURES+=("MCP handshake: missing expected fields")
 fi
+set -o pipefail
 
 echo
 echo -e "${BLUE}--doctor self-check${NC}"

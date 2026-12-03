@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -262,26 +263,28 @@ func handleOverviewForClient(args map[string]interface{}) (string, error) {
 		})
 	}
 
-	alertsData, _ := makeAPIRequest("GET", fmt.Sprintf("/v1/alert?resolved=false&limit=50"), nil)
+	// v1.53.0 alerts carry client_id (the agent's own client on a
+	// multi-tenant box, the tenant's client for SaaS), so filter server-side
+	// instead of matching the first 50 account-wide alerts to this client's
+	// devices.
+	alertsData, _ := makeAPIRequest("GET", "/v1/alert?"+url.Values{
+		"resolved":  {"false"},
+		"client_id": {clientID},
+		"limit":     {"50"},
+	}.Encode(), nil)
 	var alerts PaginatedResponse[Alert]
 	_ = json.Unmarshal(alertsData, &alerts)
-	openAlerts := make([]map[string]interface{}, 0)
+	openAlerts := make([]map[string]interface{}, 0, len(alerts.Data))
 	for _, al := range alerts.Data {
-		// Filter to alerts whose device belongs to this client.
-		if al.DeviceID == nil {
-			continue
-		}
-		for _, d := range devices.Data {
-			if d.DeviceID == *al.DeviceID {
-				openAlerts = append(openAlerts, map[string]interface{}{
-					"alert_id":   al.AlertID,
-					"alert_type": al.AlertType,
-					"created_at": al.CreatedAt,
-					"device_id":  *al.DeviceID,
-				})
-				break
-			}
-		}
+		openAlerts = append(openAlerts, map[string]interface{}{
+			"alert_id":   al.AlertID,
+			"alert_type": al.AlertType,
+			"priority":   al.Priority,
+			"category":   al.Category,
+			"created_at": al.CreatedAt,
+			"device_id":  al.DeviceID,
+			"agent_id":   al.AgentID,
+		})
 	}
 
 	out := map[string]interface{}{
@@ -346,6 +349,8 @@ func handleOverviewForDevice(args map[string]interface{}) (string, error) {
 		openAlerts = append(openAlerts, map[string]interface{}{
 			"alert_id":   al.AlertID,
 			"alert_type": al.AlertType,
+			"priority":   al.Priority,
+			"category":   al.Category,
 			"created_at": al.CreatedAt,
 			"agent_id":   al.AgentID,
 		})
