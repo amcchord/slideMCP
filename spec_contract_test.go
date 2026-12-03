@@ -682,7 +682,7 @@ func specSchemaRequirements(schema map[string]interface{}, op string, current ma
 		ifc, _ := c["if"].(map[string]interface{})
 		ifProps, _ := ifc["properties"].(map[string]interface{})
 		opConst, _ := ifProps["operation"].(map[string]interface{})
-		if opConst["const"] != op && !contains(toStringSlice(opConst["enum"]), op) {
+		if opConst["const"] != op && !contains(specStrings(opConst["enum"]), op) {
 			continue
 		}
 		applies := true
@@ -766,7 +766,7 @@ func (g *specArgGen) id(prop string) string {
 
 func (g *specArgGen) fromSchema(prop string, ps map[string]interface{}) interface{} {
 	if e, ok := ps["enum"]; ok {
-		rv := reflectFirst(e)
+		rv := specFirst(e)
 		if rv != nil {
 			return rv
 		}
@@ -779,13 +779,13 @@ func (g *specArgGen) fromSchema(prop string, ps map[string]interface{}) interfac
 		return "spec-" + strings.ReplaceAll(prop, "_", "-")
 	case "number", "integer":
 		if m, ok := ps["minimum"]; ok {
-			n, _ := toFloat(m)
+			n, _ := specToFloat(m)
 			if n > 0 {
 				return n
 			}
 		}
 		if m, ok := ps["maximum"]; ok {
-			n, _ := toFloat(m)
+			n, _ := specToFloat(m)
 			if n < 1 {
 				return n
 			}
@@ -801,7 +801,7 @@ func (g *specArgGen) fromSchema(prop string, ps map[string]interface{}) interfac
 		if items["type"] == "object" {
 			obj := map[string]interface{}{}
 			iprops, _ := items["properties"].(map[string]interface{})
-			for _, r := range toStringSlice(items["required"]) {
+			for _, r := range specStrings(items["required"]) {
 				sub := &specArgGen{tool: g.tool, props: iprops, generic: g.generic, saas: g.saas}
 				v, ok := sub.value(r)
 				if ok {
@@ -815,7 +815,7 @@ func (g *specArgGen) fromSchema(prop string, ps map[string]interface{}) interfac
 	return "spec-value"
 }
 
-func reflectFirst(v interface{}) interface{} {
+func specFirst(v interface{}) interface{} {
 	switch e := v.(type) {
 	case []string:
 		if len(e) > 0 {
@@ -833,7 +833,7 @@ func reflectFirst(v interface{}) interface{} {
 	return nil
 }
 
-func toFloat(v interface{}) (float64, bool) {
+func specToFloat(v interface{}) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
@@ -843,7 +843,7 @@ func toFloat(v interface{}) (float64, bool) {
 	return 0, false
 }
 
-func toStringSlice(v interface{}) []string {
+func specStrings(v interface{}) []string {
 	switch s := v.(type) {
 	case []string:
 		return s
@@ -1048,7 +1048,7 @@ func TestSpecContractOperations(t *testing.T) {
 					t.Errorf("%s: table route %q is not in docs/openapi.json", label, want)
 				}
 				if !hit[want] {
-					t.Errorf("%s did not call %s (called %v)", label, want, keysOf(hit))
+					t.Errorf("%s did not call %s (called %v)", label, want, specKeys(hit))
 				}
 			}
 
@@ -1154,7 +1154,7 @@ func specToolInfo(name string) (ToolInfo, bool) {
 	return ToolInfo{}, false
 }
 
-func keysOf(m map[string]bool) []string {
+func specKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -1174,9 +1174,9 @@ func specTrim(s string) string {
 // Coverage table: one row per tool operation.
 // ---------------------------------------------------------------------------
 
-func r(routes ...string) specContractOp { return specContractOp{Routes: routes} }
+func specRoutes(routes ...string) specContractOp { return specContractOp{Routes: routes} }
 
-func rArgs(args map[string]interface{}, routes ...string) specContractOp {
+func specRoutesArgs(args map[string]interface{}, routes ...string) specContractOp {
 	return specContractOp{Routes: routes, Args: args}
 }
 
@@ -1189,197 +1189,197 @@ var specContractTable = map[string]map[string]specContractOp{
 		"list_prompts":    {NoHTTP: "static prompt list"},
 		"list_resources":  {NoHTTP: "static resource list"},
 		"what_can_you_do": {NoHTTP: "static capability list"},
-		"debug":           r("GET /v1/account", "GET /v1/client", "GET /v1/device", "GET /v1/agent"),
+		"debug":           specRoutes("GET /v1/account", "GET /v1/client", "GET /v1/device", "GET /v1/agent"),
 	},
 	"slide_overview": {
-		"inventory":  r("GET /v1/client", "GET /v1/device", "GET /v1/agent"),
-		"health":     r("GET /v1/device", "GET /v1/agent"),
-		"for_client": r("GET /v1/client/{client_id}"),
-		"for_device": r("GET /v1/device/{device_id}", "GET /v1/agent"),
+		"inventory":  specRoutes("GET /v1/client", "GET /v1/device", "GET /v1/agent"),
+		"health":     specRoutes("GET /v1/device", "GET /v1/agent"),
+		"for_client": specRoutes("GET /v1/client/{client_id}"),
+		"for_device": specRoutes("GET /v1/device/{device_id}", "GET /v1/agent"),
 	},
 	"slide_files": {
-		"search":          r("GET /v1/agent/{agent_id}/file-search"),
-		"versions":        r("GET /v1/agent/{agent_id}/file-search/version"),
-		"list_restores":   r("GET /v1/restore/file"),
-		"get_restore":     r("GET /v1/restore/file/{file_restore_id}"),
-		"create_restore":  r("POST /v1/restore/file"),
-		"delete_restore":  r("DELETE /v1/restore/file/{file_restore_id}"),
-		"browse":          r("GET /v1/restore/file/{file_restore_id}/browse"),
-		"list_pushes":     r("GET /v1/restore/file/{file_restore_id}/push"),
-		"create_push":     r("POST /v1/restore/file/{file_restore_id}/push"),
-		"update_push":     r("PATCH /v1/restore/file/{file_restore_id}/push/{file_restore_push_id}"),
-		"get_push_status": r("GET /v1/restore/file/{file_restore_id}/push/{file_restore_push_id}"),
+		"search":          specRoutes("GET /v1/agent/{agent_id}/file-search"),
+		"versions":        specRoutes("GET /v1/agent/{agent_id}/file-search/version"),
+		"list_restores":   specRoutes("GET /v1/restore/file"),
+		"get_restore":     specRoutes("GET /v1/restore/file/{file_restore_id}"),
+		"create_restore":  specRoutes("POST /v1/restore/file"),
+		"delete_restore":  specRoutes("DELETE /v1/restore/file/{file_restore_id}"),
+		"browse":          specRoutes("GET /v1/restore/file/{file_restore_id}/browse"),
+		"list_pushes":     specRoutes("GET /v1/restore/file/{file_restore_id}/push"),
+		"create_push":     specRoutes("POST /v1/restore/file/{file_restore_id}/push"),
+		"update_push":     specRoutes("PATCH /v1/restore/file/{file_restore_id}/push/{file_restore_push_id}"),
+		"get_push_status": specRoutes("GET /v1/restore/file/{file_restore_id}/push/{file_restore_push_id}"),
 	},
 	"slide_recovery": {
-		"list_vms":  r("GET /v1/restore/virt"),
-		"get_vm":    r("GET /v1/restore/virt/{virt_id}"),
-		"boot_vm":   r("POST /v1/restore/virt"),
-		"update_vm": rArgs(map[string]interface{}{"state": "stopped"}, "PATCH /v1/restore/virt/{virt_id}"),
-		"delete_vm": r("DELETE /v1/restore/virt/{virt_id}"),
+		"list_vms":  specRoutes("GET /v1/restore/virt"),
+		"get_vm":    specRoutes("GET /v1/restore/virt/{virt_id}"),
+		"boot_vm":   specRoutes("POST /v1/restore/virt"),
+		"update_vm": specRoutesArgs(map[string]interface{}{"state": "stopped"}, "PATCH /v1/restore/virt/{virt_id}"),
+		"delete_vm": specRoutes("DELETE /v1/restore/virt/{virt_id}"),
 		// The RDP cache upload is opt-in after fix-security (#4); until
 		// that lands the test transport blocks it.
 		"get_rdp_bookmark": {Routes: []string{"GET /v1/restore/virt/{virt_id}"}, Egress: []string{"www.slide.recipes"}},
-		"list_images":      r("GET /v1/restore/image"),
-		"get_image":        r("GET /v1/restore/image/{image_export_id}"),
-		"export_image":     r("POST /v1/restore/image"),
-		"update_image":     rArgs(map[string]interface{}{"nfs": true}, "PATCH /v1/restore/image/{image_export_id}"),
-		"delete_image":     r("DELETE /v1/restore/image/{image_export_id}"),
-		"browse_image":     r("GET /v1/restore/image/{image_export_id}/browse"),
-		"list_networks":    r("GET /v1/network"),
-		"get_network":      r("GET /v1/network/{network_id}"),
-		"create_network":   r("POST /v1/network"),
+		"list_images":      specRoutes("GET /v1/restore/image"),
+		"get_image":        specRoutes("GET /v1/restore/image/{image_export_id}"),
+		"export_image":     specRoutes("POST /v1/restore/image"),
+		"update_image":     specRoutesArgs(map[string]interface{}{"nfs": true}, "PATCH /v1/restore/image/{image_export_id}"),
+		"delete_image":     specRoutes("DELETE /v1/restore/image/{image_export_id}"),
+		"browse_image":     specRoutes("GET /v1/restore/image/{image_export_id}/browse"),
+		"list_networks":    specRoutes("GET /v1/network"),
+		"get_network":      specRoutes("GET /v1/network/{network_id}"),
+		"create_network":   specRoutes("POST /v1/network"),
 		"update_network": {Routes: []string{"PATCH /v1/network/{network_id}"}, Args: map[string]interface{}{"comments": "spec"},
 			MaxArgs: map[string]interface{}{"bridge_device_id": nil}},
-		"delete_network":      r("DELETE /v1/network/{network_id}"),
-		"create_ipsec":        r("POST /v1/network/{network_id}/ipsec"),
-		"update_ipsec":        rArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/network/{network_id}/ipsec/{ipsec_id}"),
-		"delete_ipsec":        r("DELETE /v1/network/{network_id}/ipsec/{ipsec_id}"),
-		"create_port_forward": r("POST /v1/network/{network_id}/port-forward"),
-		"update_port_forward": rArgs(map[string]interface{}{"dest": "10.0.0.6:3389"}, "PATCH /v1/network/{network_id}/port-forward/{port_forward_id}"),
-		"delete_port_forward": r("DELETE /v1/network/{network_id}/port-forward/{port_forward_id}"),
-		"create_wg_peer":      r("POST /v1/network/{network_id}/wg-peer", "GET /v1/network/{network_id}"),
-		"update_wg_peer":      rArgs(map[string]interface{}{"peer_name": "spec"}, "PATCH /v1/network/{network_id}/wg-peer/{wg_peer_id}"),
-		"delete_wg_peer":      r("DELETE /v1/network/{network_id}/wg-peer/{wg_peer_id}"),
+		"delete_network":      specRoutes("DELETE /v1/network/{network_id}"),
+		"create_ipsec":        specRoutes("POST /v1/network/{network_id}/ipsec"),
+		"update_ipsec":        specRoutesArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/network/{network_id}/ipsec/{ipsec_id}"),
+		"delete_ipsec":        specRoutes("DELETE /v1/network/{network_id}/ipsec/{ipsec_id}"),
+		"create_port_forward": specRoutes("POST /v1/network/{network_id}/port-forward"),
+		"update_port_forward": specRoutesArgs(map[string]interface{}{"dest": "10.0.0.6:3389"}, "PATCH /v1/network/{network_id}/port-forward/{port_forward_id}"),
+		"delete_port_forward": specRoutes("DELETE /v1/network/{network_id}/port-forward/{port_forward_id}"),
+		"create_wg_peer":      specRoutes("POST /v1/network/{network_id}/wg-peer", "GET /v1/network/{network_id}"),
+		"update_wg_peer":      specRoutesArgs(map[string]interface{}{"peer_name": "spec"}, "PATCH /v1/network/{network_id}/wg-peer/{wg_peer_id}"),
+		"delete_wg_peer":      specRoutes("DELETE /v1/network/{network_id}/wg-peer/{wg_peer_id}"),
 	},
 	"slide_audit": {
-		"list":      r("GET /v1/audit"),
-		"get":       r("GET /v1/audit/{audit_id}"),
-		"actions":   r("GET /v1/audit/action"),
-		"resources": r("GET /v1/audit/resource"),
-		"recent":    r("GET /v1/audit"),
+		"list":      specRoutes("GET /v1/audit"),
+		"get":       specRoutes("GET /v1/audit/{audit_id}"),
+		"actions":   specRoutes("GET /v1/audit/action"),
+		"resources": specRoutes("GET /v1/audit/resource"),
+		"recent":    specRoutes("GET /v1/audit"),
 	},
 	"slide_clients": {
-		"list":                r("GET /v1/client"),
-		"get":                 r("GET /v1/client/{client_id}"),
-		"create":              r("POST /v1/client"),
-		"update":              rArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/client/{client_id}"),
-		"delete":              r("DELETE /v1/client/{client_id}"),
-		"list_reports":        r("GET /v1/report"),
-		"get_report":          r("GET /v1/report/{report_id}"),
-		"create_report":       r("POST /v1/report"),
-		"update_report":       rArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/report/{report_id}"),
-		"delete_report":       r("DELETE /v1/report/{report_id}"),
-		"get_report_schedule": r("GET /v1/report/{report_id}/schedule"),
-		"set_report_schedule": rArgs(map[string]interface{}{"day_of_week": 1}, "PUT /v1/report/{report_id}/schedule"),
-		"update_report_schedule": rArgs(map[string]interface{}{"enabled": false},
+		"list":                specRoutes("GET /v1/client"),
+		"get":                 specRoutes("GET /v1/client/{client_id}"),
+		"create":              specRoutes("POST /v1/client"),
+		"update":              specRoutesArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/client/{client_id}"),
+		"delete":              specRoutes("DELETE /v1/client/{client_id}"),
+		"list_reports":        specRoutes("GET /v1/report"),
+		"get_report":          specRoutes("GET /v1/report/{report_id}"),
+		"create_report":       specRoutes("POST /v1/report"),
+		"update_report":       specRoutesArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/report/{report_id}"),
+		"delete_report":       specRoutes("DELETE /v1/report/{report_id}"),
+		"get_report_schedule": specRoutes("GET /v1/report/{report_id}/schedule"),
+		"set_report_schedule": specRoutesArgs(map[string]interface{}{"day_of_week": 1}, "PUT /v1/report/{report_id}/schedule"),
+		"update_report_schedule": specRoutesArgs(map[string]interface{}{"enabled": false},
 			"PATCH /v1/report/{report_id}/schedule"),
-		"delete_report_schedule": r("DELETE /v1/report/{report_id}/schedule"),
-		"send_report":            r("POST /v1/report/{report_id}/send"),
+		"delete_report_schedule": specRoutes("DELETE /v1/report/{report_id}/schedule"),
+		"send_report":            specRoutes("POST /v1/report/{report_id}/send"),
 	},
 	"slide_admin": {
-		"list_users":          r("GET /v1/user"),
-		"get_user":            r("GET /v1/user/{user_id}"),
-		"get_user_avatar":     r("GET /v1/user/{user_id}/avatar"),
-		"list_accounts":       r("GET /v1/account"),
-		"get_account":         r("GET /v1/account/{account_id}"),
-		"update_account":      r("PATCH /v1/account/{account_id}"),
-		"list_invoices":       r("GET /v1/billing/invoice"),
-		"get_invoice_pdf":     r("GET /v1/billing/invoice/{invoice_id}/pdf"),
-		"list_credit_memos":   r("GET /v1/billing/credit-memo"),
-		"get_credit_memo_pdf": r("GET /v1/billing/credit-memo/{credit_memo_id}/pdf"),
-		"list_quotes":         r("GET /v1/billing/quote"),
-		"get_quote_pdf":       r("GET /v1/billing/quote/{quote_id}/pdf"),
-		"list_subscriptions":  r("GET /v1/billing/subscription"),
+		"list_users":          specRoutes("GET /v1/user"),
+		"get_user":            specRoutes("GET /v1/user/{user_id}"),
+		"get_user_avatar":     specRoutes("GET /v1/user/{user_id}/avatar"),
+		"list_accounts":       specRoutes("GET /v1/account"),
+		"get_account":         specRoutes("GET /v1/account/{account_id}"),
+		"update_account":      specRoutes("PATCH /v1/account/{account_id}"),
+		"list_invoices":       specRoutes("GET /v1/billing/invoice"),
+		"get_invoice_pdf":     specRoutes("GET /v1/billing/invoice/{invoice_id}/pdf"),
+		"list_credit_memos":   specRoutes("GET /v1/billing/credit-memo"),
+		"get_credit_memo_pdf": specRoutes("GET /v1/billing/credit-memo/{credit_memo_id}/pdf"),
+		"list_quotes":         specRoutes("GET /v1/billing/quote"),
+		"get_quote_pdf":       specRoutes("GET /v1/billing/quote/{quote_id}/pdf"),
+		"list_subscriptions":  specRoutes("GET /v1/billing/subscription"),
 	},
 	"slide_devices": {
-		"list":           r("GET /v1/device"),
-		"get":            r("GET /v1/device/{device_id}"),
-		"update":         rArgs(map[string]interface{}{"display_name": "spec"}, "PATCH /v1/device/{device_id}"),
-		"poweroff":       r("POST /v1/device/{device_id}/shutdown/poweroff"),
-		"reboot":         r("POST /v1/device/{device_id}/shutdown/reboot"),
-		"get_network":    r("GET /v1/device/{device_id}/network"),
-		"update_network": rArgs(map[string]interface{}{"network_mode": "dhcp"}, "PATCH /v1/device/{device_id}/network"),
-		"list_vlans":     r("GET /v1/device/{device_id}/vlan"),
-		"get_vlan":       r("GET /v1/device/{device_id}/vlan/{vlan_id}"),
-		"create_vlan":    r("POST /v1/device/{device_id}/vlan"),
-		"update_vlan":    rArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/device/{device_id}/vlan/{vlan_id}"),
-		"delete_vlan":    r("DELETE /v1/device/{device_id}/vlan/{vlan_id}"),
+		"list":           specRoutes("GET /v1/device"),
+		"get":            specRoutes("GET /v1/device/{device_id}"),
+		"update":         specRoutesArgs(map[string]interface{}{"display_name": "spec"}, "PATCH /v1/device/{device_id}"),
+		"poweroff":       specRoutes("POST /v1/device/{device_id}/shutdown/poweroff"),
+		"reboot":         specRoutes("POST /v1/device/{device_id}/shutdown/reboot"),
+		"get_network":    specRoutes("GET /v1/device/{device_id}/network"),
+		"update_network": specRoutesArgs(map[string]interface{}{"network_mode": "dhcp"}, "PATCH /v1/device/{device_id}/network"),
+		"list_vlans":     specRoutes("GET /v1/device/{device_id}/vlan"),
+		"get_vlan":       specRoutes("GET /v1/device/{device_id}/vlan/{vlan_id}"),
+		"create_vlan":    specRoutes("POST /v1/device/{device_id}/vlan"),
+		"update_vlan":    specRoutesArgs(map[string]interface{}{"name": "spec"}, "PATCH /v1/device/{device_id}/vlan/{vlan_id}"),
+		"delete_vlan":    specRoutes("DELETE /v1/device/{device_id}/vlan/{vlan_id}"),
 	},
 	"slide_agents": {
-		"list":                   r("GET /v1/agent"),
-		"get":                    r("GET /v1/agent/{agent_id}"),
-		"create":                 r("POST /v1/agent"),
-		"pair":                   r("POST /v1/agent/pair"),
-		"update":                 rArgs(map[string]interface{}{"display_name": "spec"}, "PATCH /v1/agent/{agent_id}"),
-		"add_passphrase":         r("POST /v1/agent/{agent_id}/passphrase"),
-		"delete_passphrase":      r("DELETE /v1/agent/{agent_id}/passphrase/{agent_passphrase_id}"),
-		"list_services":          r("GET /v1/agent/{agent_id}/service"),
-		"update_services":        r("PATCH /v1/agent/{agent_id}/service"),
-		"set_schedule":           r("PATCH /v1/agent/{agent_id}"),
-		"clear_schedule":         r("PATCH /v1/agent/{agent_id}"),
-		"pause_backups":          rArgs(map[string]interface{}{"indefinite": true}, "PATCH /v1/agent/{agent_id}"),
-		"resume_backups":         r("PATCH /v1/agent/{agent_id}"),
-		"set_retention":          r("PATCH /v1/agent/{agent_id}"),
-		"set_restore_defaults":   rArgs(map[string]interface{}{"cpu_count": 2}, "PATCH /v1/agent/{agent_id}"),
-		"set_volumes":            rArgs(map[string]interface{}{"volumes_include_default": true}, "PATCH /v1/agent/{agent_id}"),
-		"set_file_index_enabled": r("PATCH /v1/agent/{agent_id}"),
-		"set_timezone":           r("PATCH /v1/agent/{agent_id}"),
-		"set_comments":           r("PATCH /v1/agent/{agent_id}"),
-		"update_alert_config":    rArgs(map[string]interface{}{"resume": true}, "PATCH /v1/agent/{agent_id}"),
-		"create_nas":             r("POST /v1/nas-agent"),
-		"reset_services":         r("POST /v1/agent/{agent_id}/service/reset"),
+		"list":                   specRoutes("GET /v1/agent"),
+		"get":                    specRoutes("GET /v1/agent/{agent_id}"),
+		"create":                 specRoutes("POST /v1/agent"),
+		"pair":                   specRoutes("POST /v1/agent/pair"),
+		"update":                 specRoutesArgs(map[string]interface{}{"display_name": "spec"}, "PATCH /v1/agent/{agent_id}"),
+		"add_passphrase":         specRoutes("POST /v1/agent/{agent_id}/passphrase"),
+		"delete_passphrase":      specRoutes("DELETE /v1/agent/{agent_id}/passphrase/{agent_passphrase_id}"),
+		"list_services":          specRoutes("GET /v1/agent/{agent_id}/service"),
+		"update_services":        specRoutes("PATCH /v1/agent/{agent_id}/service"),
+		"set_schedule":           specRoutes("PATCH /v1/agent/{agent_id}"),
+		"clear_schedule":         specRoutes("PATCH /v1/agent/{agent_id}"),
+		"pause_backups":          specRoutesArgs(map[string]interface{}{"indefinite": true}, "PATCH /v1/agent/{agent_id}"),
+		"resume_backups":         specRoutes("PATCH /v1/agent/{agent_id}"),
+		"set_retention":          specRoutes("PATCH /v1/agent/{agent_id}"),
+		"set_restore_defaults":   specRoutesArgs(map[string]interface{}{"cpu_count": 2}, "PATCH /v1/agent/{agent_id}"),
+		"set_volumes":            specRoutesArgs(map[string]interface{}{"volumes_include_default": true}, "PATCH /v1/agent/{agent_id}"),
+		"set_file_index_enabled": specRoutes("PATCH /v1/agent/{agent_id}"),
+		"set_timezone":           specRoutes("PATCH /v1/agent/{agent_id}"),
+		"set_comments":           specRoutes("PATCH /v1/agent/{agent_id}"),
+		"update_alert_config":    specRoutesArgs(map[string]interface{}{"resume": true}, "PATCH /v1/agent/{agent_id}"),
+		"create_nas":             specRoutes("POST /v1/nas-agent"),
+		"reset_services":         specRoutes("POST /v1/agent/{agent_id}/service/reset"),
 		"list_hypervisors": {Routes: []string{"GET /v1/hypervisor"},
 			MaxArgs: map[string]interface{}{"sort_by": "display_name"}},
-		"get_hypervisor":     r("GET /v1/hypervisor/{hypervisor_id}"),
-		"connect_hypervisor": r("POST /v1/hypervisor"),
-		"update_hypervisor":  rArgs(map[string]interface{}{"auto_protect": false}, "PATCH /v1/hypervisor/{hypervisor_id}"),
+		"get_hypervisor":     specRoutes("GET /v1/hypervisor/{hypervisor_id}"),
+		"connect_hypervisor": specRoutes("POST /v1/hypervisor"),
+		"update_hypervisor":  specRoutesArgs(map[string]interface{}{"auto_protect": false}, "PATCH /v1/hypervisor/{hypervisor_id}"),
 		"list_hypervisor_capable_agents": {Routes: []string{"GET /v1/hypervisor/capable-agents"},
 			MaxArgs: map[string]interface{}{"sort_by": "display_name"}},
 		"list_hypervisor_vms": {Routes: []string{"GET /v1/hypervisor/{hypervisor_id}/vm"},
 			MaxArgs: map[string]interface{}{"sort_by": "display_name"}},
-		"get_hypervisor_vm": r("GET /v1/hypervisor/{hypervisor_id}/vm/{vm_id}"),
-		"protect_vm":        r("POST /v1/hypervisor/{hypervisor_id}/vm/{vm_id}/protect"),
+		"get_hypervisor_vm": specRoutes("GET /v1/hypervisor/{hypervisor_id}/vm/{vm_id}"),
+		"protect_vm":        specRoutes("POST /v1/hypervisor/{hypervisor_id}/vm/{vm_id}/protect"),
 	},
 	"slide_snapshots": {
-		"list":                     r("GET /v1/snapshot"),
-		"list_deleted":             r("GET /v1/snapshot"),
-		"get":                      r("GET /v1/snapshot/{snapshot_id}"),
-		"get_service_verification": r("GET /v1/snapshot/{snapshot_id}/service-verification"),
-		"recent_for_agent":         r("GET /v1/snapshot"),
+		"list":                     specRoutes("GET /v1/snapshot"),
+		"list_deleted":             specRoutes("GET /v1/snapshot"),
+		"get":                      specRoutes("GET /v1/snapshot/{snapshot_id}"),
+		"get_service_verification": specRoutes("GET /v1/snapshot/{snapshot_id}/service-verification"),
+		"recent_for_agent":         specRoutes("GET /v1/snapshot"),
 	},
 	"slide_backups": {
-		"list":              r("GET /v1/backup"),
-		"get":               r("GET /v1/backup/{backup_id}"),
-		"start":             r("POST /v1/backup"),
-		"status_for_client": r("GET /v1/backup"),
-		"status_for_device": r("GET /v1/agent", "GET /v1/backup"),
-		"recent_for_agent":  r("GET /v1/backup"),
+		"list":              specRoutes("GET /v1/backup"),
+		"get":               specRoutes("GET /v1/backup/{backup_id}"),
+		"start":             specRoutes("POST /v1/backup"),
+		"status_for_client": specRoutes("GET /v1/backup"),
+		"status_for_device": specRoutes("GET /v1/agent", "GET /v1/backup"),
+		"recent_for_agent":  specRoutes("GET /v1/backup"),
 	},
 	"slide_alerts": {
-		"list":       r("GET /v1/alert"),
-		"get":        r("GET /v1/alert/{alert_id}"),
-		"update":     r("PATCH /v1/alert/{alert_id}"),
-		"triage":     r("GET /v1/alert"),
-		"list_types": r("GET /v1/alert-type"),
-		"get_type":   r("GET /v1/alert-type/{alert_type}"),
+		"list":       specRoutes("GET /v1/alert"),
+		"get":        specRoutes("GET /v1/alert/{alert_id}"),
+		"update":     specRoutes("PATCH /v1/alert/{alert_id}"),
+		"triage":     specRoutes("GET /v1/alert"),
+		"list_types": specRoutes("GET /v1/alert-type"),
+		"get_type":   specRoutes("GET /v1/alert-type/{alert_type}"),
 	},
 	"slide_saas": {
-		"list_tenants": r("GET /v1/saas/tenant"),
-		"get_tenant":   r("GET /v1/saas/tenant/{tenant_id}"),
+		"list_tenants": specRoutes("GET /v1/saas/tenant"),
+		"get_tenant":   specRoutes("GET /v1/saas/tenant/{tenant_id}"),
 		"update_tenant": {Routes: []string{"PATCH /v1/saas/tenant/{tenant_id}"}, Args: map[string]interface{}{"display_name": "spec"},
 			MaxArgs: map[string]interface{}{"status": "paused"}},
-		"list_resources": r("GET /v1/saas/resource"),
-		"get_resource":   r("GET /v1/saas/resource/{resource_id}"),
+		"list_resources": specRoutes("GET /v1/saas/resource"),
+		"get_resource":   specRoutes("GET /v1/saas/resource/{resource_id}"),
 		"set_resource_protection": {Routes: []string{"PATCH /v1/saas/resource/{resource_id}"},
 			MaxArgs: map[string]interface{}{"status": "paused"}},
-		"list_applications": r("GET /v1/saas/application"),
-		"get_application":   r("GET /v1/saas/application/{application_id}"),
-		"list_backups":      r("GET /v1/saas/backup"),
-		"get_backup":        r("GET /v1/saas/backup/{backup_id}"),
-		"start_backup":      r("POST /v1/saas/backup"),
-		"cancel_backup":     r("POST /v1/saas/backup/{backup_id}/cancel"),
-		"list_discoveries":  r("GET /v1/saas/discovery"),
-		"get_discovery":     r("GET /v1/saas/discovery/{discovery_id}"),
-		"start_discovery":   r("POST /v1/saas/discovery"),
-		"cancel_discovery":  r("POST /v1/saas/discovery/{discovery_id}/cancel"),
-		"list_snapshots":    r("GET /v1/saas/snapshot"),
+		"list_applications": specRoutes("GET /v1/saas/application"),
+		"get_application":   specRoutes("GET /v1/saas/application/{application_id}"),
+		"list_backups":      specRoutes("GET /v1/saas/backup"),
+		"get_backup":        specRoutes("GET /v1/saas/backup/{backup_id}"),
+		"start_backup":      specRoutes("POST /v1/saas/backup"),
+		"cancel_backup":     specRoutes("POST /v1/saas/backup/{backup_id}/cancel"),
+		"list_discoveries":  specRoutes("GET /v1/saas/discovery"),
+		"get_discovery":     specRoutes("GET /v1/saas/discovery/{discovery_id}"),
+		"start_discovery":   specRoutes("POST /v1/saas/discovery"),
+		"cancel_discovery":  specRoutes("POST /v1/saas/discovery/{discovery_id}/cancel"),
+		"list_snapshots":    specRoutes("GET /v1/saas/snapshot"),
 		"browse": {Routes: []string{"GET /v1/saas/asset"},
 			MaxArgs: map[string]interface{}{"anchor_asset_version_id": nil}},
-		"search":                r("POST /v1/saas/asset/search"),
-		"get_asset":             r("GET /v1/saas/asset/{asset_version_id}"),
-		"asset_history":         r("GET /v1/saas/asset/{asset_version_id}/history"),
-		"list_restores":         r("GET /v1/saas/restore"),
-		"get_restore_selection": r("GET /v1/saas/restore/{restore_id}/selection"),
+		"search":                specRoutes("POST /v1/saas/asset/search"),
+		"get_asset":             specRoutes("GET /v1/saas/asset/{asset_version_id}"),
+		"asset_history":         specRoutes("GET /v1/saas/asset/{asset_version_id}/history"),
+		"list_restores":         specRoutes("GET /v1/saas/restore"),
+		"get_restore_selection": specRoutes("GET /v1/saas/restore/{restore_id}/selection"),
 		"create_download_link": {Routes: []string{"POST /v1/saas/restore/link"},
 			Args: map[string]interface{}{"selection": []interface{}{map[string]interface{}{
 				"application_id": "app_0123456789ab", "snapshot_id": "snp_0123456789ab", "entire_snapshot": true}}},
@@ -1388,14 +1388,14 @@ var specContractTable = map[string]map[string]specContractOp{
 			Args: map[string]interface{}{"selection": []interface{}{map[string]interface{}{
 				"application_id": "app_0123456789ab", "snapshot_id": "snp_0123456789ab", "entire_snapshot": true}}},
 			MaxArgs: map[string]interface{}{"selection": nil, "entire_snapshot": nil}},
-		"cancel_restore":     r("POST /v1/saas/restore/{restore_id}/cancel"),
-		"set_restore_expiry": r("PATCH /v1/saas/restore/{restore_id}/expiry"),
-		"set_restore_limit":  r("PATCH /v1/saas/restore/{restore_id}/limit"),
-		"revoke_restore":     r("POST /v1/saas/restore/{restore_id}/revoke"),
-		"revive_restore":     r("POST /v1/saas/restore/{restore_id}/revive"),
+		"cancel_restore":     specRoutes("POST /v1/saas/restore/{restore_id}/cancel"),
+		"set_restore_expiry": specRoutes("PATCH /v1/saas/restore/{restore_id}/expiry"),
+		"set_restore_limit":  specRoutes("PATCH /v1/saas/restore/{restore_id}/limit"),
+		"revoke_restore":     specRoutes("POST /v1/saas/restore/{restore_id}/revoke"),
+		"revive_restore":     specRoutes("POST /v1/saas/restore/{restore_id}/revive"),
 	},
 	"list_all_clients_devices_and_agents": {
-		"": r("GET /v1/client", "GET /v1/device", "GET /v1/agent"),
+		"": specRoutes("GET /v1/client", "GET /v1/device", "GET /v1/agent"),
 	},
 }
 
@@ -1591,14 +1591,14 @@ func TestSpecContractInputEnums(t *testing.T) {
 					bounds = append(bounds, target)
 				}
 			}
-			values := toStringSlice(toolEnum)
+			values := specStrings(toolEnum)
 			if values == nil {
 				// No tool enum: a small integer range stands in for one.
-				lo, okLo := toFloat(specJSONNumber(ps, "minimum"))
-				hi, okHi := toFloat(specJSONNumber(ps, "maximum"))
+				lo, okLo := specToFloat(specJSONNumber(ps, "minimum"))
+				hi, okHi := specToFloat(specJSONNumber(ps, "maximum"))
 				if items, ok := ps["items"].(map[string]interface{}); ok && !okLo {
-					lo, okLo = toFloat(specJSONNumber(items, "minimum"))
-					hi, okHi = toFloat(specJSONNumber(items, "maximum"))
+					lo, okLo = specToFloat(specJSONNumber(items, "minimum"))
+					hi, okHi = specToFloat(specJSONNumber(items, "maximum"))
 				}
 				if specHasEnum && okLo && okHi && hi-lo <= 100 {
 					for v := lo; v <= hi; v++ {
@@ -1888,10 +1888,10 @@ func (idx *specTextIndex) isTool(name string) bool {
 }
 
 func (idx *specTextIndex) checkValue(t *testing.T, source, tool, key string, ps map[string]interface{}, val, line string) {
-	enum := toStringSlice(ps["enum"])
+	enum := specStrings(ps["enum"])
 	if enum == nil {
 		if items, ok := ps["items"].(map[string]interface{}); ok {
-			enum = toStringSlice(items["enum"])
+			enum = specStrings(items["enum"])
 		}
 	}
 	if enum == nil {
