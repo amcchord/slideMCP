@@ -7,7 +7,7 @@ package main
 // surface + slide_networks under one task-oriented umbrella.
 
 func handleRecoveryTool(args map[string]interface{}) (string, error) {
-	return HandleToolWithOperations(CreateToolConfig("slide_recovery", ToolOperations{
+	return HandleToolWithOperations(CreateToolConfig("slide_recovery", shapeOperations(ToolOperations{
 		// Virtual machines
 		"list_vms":         listVirtualMachines,
 		"get_vm":           getVirtualMachine,
@@ -41,7 +41,7 @@ func handleRecoveryTool(args map[string]interface{}) (string, error) {
 		"create_wg_peer":      createNetworkWGPeer,
 		"update_wg_peer":      updateNetworkWGPeer,
 		"delete_wg_peer":      deleteNetworkWGPeer,
-	}), args)
+	})), args)
 }
 
 var recoveryOperationEnums = []string{

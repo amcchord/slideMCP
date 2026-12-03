@@ -5,7 +5,7 @@ func handleAgentsTool(args map[string]interface{}) (string, error) {
 	agentRes := ResolutionSpec{IDKey: "agent_id", Kind: "agent"}
 	deviceRes := ResolutionSpec{IDKey: "device_id", Kind: "device"}
 	hypervisorRes := ResolutionSpec{IDKey: "hypervisor_id", Kind: "hypervisor"}
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_agents", ToolOperations{
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_agents", shapeOperations(ToolOperations{
 		// Core CRUD (kept stable from v2.x)
 		"list":              listAgents,
 		"get":               getAgent,
@@ -41,7 +41,7 @@ func handleAgentsTool(args map[string]interface{}) (string, error) {
 		"list_hypervisor_vms":            handleListHypervisorVMs,
 		"get_hypervisor_vm":              handleGetHypervisorVM,
 		"protect_vm":                     handleProtectHypervisorVM,
-	}, map[string]ResolutionSpec{
+	}), map[string]ResolutionSpec{
 		// Operations that take agent_id resolve an agent.
 		"get":                    agentRes,
 		"update":                 agentRes,
@@ -419,12 +419,16 @@ func getAgentsToolInfo() ToolInfo {
 				},
 				"format": map[string]interface{}{
 					"type":        "string",
-					"description": "Response density for v1.53.0 operations (create_nas, reset_services, hypervisor operations): `compact` (default), `detailed` (indented), `summary` (one-line entries for lists).",
+					"description": "Response density: `compact` (one line), `detailed` (indented), `summary` (one-line entries for hypervisor lists; elsewhere same as compact).",
 					"enum":        []string{"summary", "compact", "detailed"},
+				},
+				"fields": map[string]interface{}{
+					"type":        "string",
+					"description": "Comma-separated field projection, e.g. `agent_id,hostname,last_seen_at`. Applies to each entry in lists or to the response object itself.",
 				},
 				"hints": map[string]interface{}{
 					"type":        "string",
-					"description": "Set to `off` to suppress the `next_steps` array appended to v1.53.0 operation responses.",
+					"description": "Set to `off` to suppress the `next_steps` array appended to responses.",
 					"enum":        []string{"on", "off"},
 				},
 			},

@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 // deletedResponse returns {"deleted": true, <id_key>: <id>, ...} for the
@@ -32,8 +33,9 @@ func deletedResponse(args map[string]interface{}, idKeys ...string) (string, err
 // envelope {data, pagination, ...} or a single object) so it honours the
 // same `fields`, `format` and `hints` arguments as formatList-based
 // handlers. `fields` projects each entry of `data` (or the object itself);
-// `format=detailed` indents, anything else is compact (these handlers have
-// no separate summary view). Non-JSON output is returned unchanged.
+// `format=detailed` indents and `compact` / `summary` print one line (these
+// handlers have no separate summary view); without `format` the handler's
+// own layout is kept. Non-JSON output is returned unchanged.
 func withResponseShaping(handler OperationHandler) OperationHandler {
 	return func(args map[string]interface{}) (string, error) {
 		out, err := handler(args)
@@ -57,11 +59,23 @@ func withResponseShaping(handler OperationHandler) OperationHandler {
 				}
 			}
 		}
-		body, err := formatJSON(parsed, extractFormat(args, formatCompact))
+		compact, err := json.Marshal(parsed)
 		if err != nil {
 			return "", err
 		}
-		return augmentJSONResponse(body, args), nil
+		body := augmentJSONResponse(string(compact), args)
+		defaultFormat := formatCompact
+		if strings.Contains(out, "\n") {
+			defaultFormat = formatDetailed
+		}
+		if extractFormat(args, defaultFormat) != formatDetailed {
+			return body, nil
+		}
+		var final interface{}
+		if err := json.Unmarshal([]byte(body), &final); err != nil {
+			return body, nil
+		}
+		return formatJSON(final, formatDetailed)
 	}
 }
 

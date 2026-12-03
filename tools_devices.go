@@ -3,7 +3,7 @@ package main
 // handleDevicesTool handles all device-related operations through a single meta-tool
 func handleDevicesTool(args map[string]interface{}) (string, error) {
 	deviceResolution := ResolutionSpec{IDKey: "device_id", Kind: "device"}
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_devices", ToolOperations{
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_devices", shapeOperations(ToolOperations{
 		"list":     listDevices,
 		"get":      getDevice,
 		"update":   updateDevice,
@@ -18,7 +18,7 @@ func handleDevicesTool(args map[string]interface{}) (string, error) {
 		"create_vlan":    handleDeviceCreateVLAN,
 		"update_vlan":    handleDeviceUpdateVLAN,
 		"delete_vlan":    handleDeviceDeleteVLAN,
-	}, map[string]ResolutionSpec{
+	}), map[string]ResolutionSpec{
 		"get":            deviceResolution,
 		"update":         deviceResolution,
 		"poweroff":       deviceResolution,
@@ -41,6 +41,15 @@ var deviceOperationEnums = []string{
 
 // getDevicesToolInfo returns the tool definition for the devices meta-tool
 func getDevicesToolInfo() ToolInfo {
+	info := devicesToolInfo()
+	props := info.InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
+	for k, v := range commonSinglePropertiesNoList() {
+		props[k] = v
+	}
+	return info
+}
+
+func devicesToolInfo() ToolInfo {
 	return ToolInfo{
 		Name: "slide_devices",
 		Description: "Slide MCP - manage physical Slide backup appliances (the Slide boxes). " +

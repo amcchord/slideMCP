@@ -20,7 +20,7 @@ func TestDeleteOperationsReturnJSON(t *testing.T) {
 
 	cases := []struct {
 		tool, op, path string
-		args          map[string]interface{}
+		args           map[string]interface{}
 	}{
 		{"slide_recovery", "delete_wg_peer", "/v1/network/net_012345/wg-peer/wgp_0123456789ab",
 			map[string]interface{}{"network_id": "net_012345", "wg_peer_id": "wgp_0123456789ab"}},
@@ -128,5 +128,33 @@ func TestUpdateNetworkRejectsBridgeDeviceChange(t *testing.T) {
 	}
 	if n := len(requests()); n != 0 {
 		t.Errorf("sent %d requests before rejecting", n)
+	}
+}
+
+func TestResponseShapingAppliesFieldsFormatHints(t *testing.T) {
+	legacy := func(map[string]interface{}) (string, error) {
+		return "{\n  \"data\": [{\"virt_id\": \"virt_0123456789ab\", \"state\": \"running\", \"vnc_password\": \"x\"}],\n  \"pagination\": {}\n}", nil
+	}
+	shaped := withResponseShaping(legacy)
+
+	out, err := shaped(map[string]interface{}{"_tool": "slide_recovery", "operation": "boot_vm", "fields": "virt_id,state", "format": "compact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "\n") || strings.Contains(out, "vnc_password") || !strings.Contains(out, `"virt_id":"virt_0123456789ab"`) {
+		t.Errorf("fields/compact not applied: %s", out)
+	}
+	if !strings.Contains(out, "next_steps") {
+		t.Errorf("next_steps not attached for slide_recovery boot_vm: %s", out)
+	}
+
+	out, _ = shaped(map[string]interface{}{"_tool": "slide_recovery", "operation": "boot_vm", "hints": "off"})
+	if strings.Contains(out, "next_steps") || !strings.Contains(out, "\n  ") {
+		t.Errorf("hints=off / default layout not honoured: %s", out)
+	}
+
+	out, _ = shaped(map[string]interface{}{"_tool": "slide_recovery", "operation": "boot_vm", "format": "detailed"})
+	if !strings.Contains(out, "\n  ") || !strings.Contains(out, "next_steps") {
+		t.Errorf("detailed output should stay indented with hints: %s", out)
 	}
 }

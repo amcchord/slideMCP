@@ -16,7 +16,7 @@ func handleAdminTool(args map[string]interface{}) (string, error) {
 	for op, handler := range billingOperations() {
 		ops[op] = handler
 	}
-	return HandleToolWithOperations(CreateToolConfig("slide_admin", ops), args)
+	return HandleToolWithOperations(CreateToolConfig("slide_admin", shapeOperations(ops)), args)
 }
 
 var adminOperationEnums = append([]string{"list_users", "get_user", "get_user_avatar", "list_accounts", "get_account", "update_account"}, billingOperationEnums...)

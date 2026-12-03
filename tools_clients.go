@@ -24,7 +24,7 @@ func handleClientsTool(args map[string]interface{}) (string, error) {
 	for op, spec := range reportResolutions() {
 		resolutions[op] = spec
 	}
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_clients", ops, resolutions), args)
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_clients", shapeOperations(ops), resolutions), args)
 }
 
 var clientsOperationEnums = append([]string{"list", "get", "create", "update", "delete"}, reportOperationEnums...)

@@ -11,7 +11,7 @@ import (
 )
 
 func handleFilesTool(args map[string]interface{}) (string, error) {
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_files", ToolOperations{
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_files", shapeOperations(ToolOperations{
 		"search":          handleFilesSearch,
 		"versions":        handleFilesVersions,
 		"list_restores":   listFileRestores,
@@ -23,7 +23,7 @@ func handleFilesTool(args map[string]interface{}) (string, error) {
 		"create_push":     createFileRestorePush,
 		"update_push":     updateFileRestorePush,
 		"get_push_status": handleFilesGetPushStatus,
-	}, map[string]ResolutionSpec{
+	}, "search", "versions", "get_push_status"), map[string]ResolutionSpec{
 		"search":   {IDKey: "agent_id", Kind: "agent"},
 		"versions": {IDKey: "agent_id", Kind: "agent"},
 	}), args)
