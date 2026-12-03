@@ -73,6 +73,7 @@ jobs:
       - name: ShellCheck active scripts
         run: |
           shellcheck \
+            install.sh \
             smoke_test.sh \
             dxt/launchers/slide-mcp-server-linux \
             scripts/install-claude-code.sh \
@@ -81,8 +82,40 @@ jobs:
             scripts/package-release.sh \
             scripts/release-all-in-one.sh \
             scripts/setup-dev.sh \
+            scripts/test-install.sh \
             scripts/verify-dxt.sh \
             scripts/verify-release.sh
+
+  installer:
+    name: install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # Offline: fake releases served on 127.0.0.1, temp HOME and install dir.
+      - run: scripts/test-install.sh
+
+  installer-windows:
+    name: install.ps1 (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Go builds the stub slide-mcp-server.exe the fake releases contain.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: ./scripts/test-install.ps1 -Shell powershell
+      - name: PowerShell 7
+        shell: pwsh
+        run: ./scripts/test-install.ps1 -Shell pwsh
 
   mcpb:
     name: MCPB bundle and manifest
