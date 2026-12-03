@@ -244,11 +244,27 @@ has_tty() {
 	(exec </dev/tty) 2>/dev/null
 }
 
-# True when the binary ships the `setup` wizard (newer than v5.1.0). Older
-# releases treat `setup` as a stray argument and try to start the MCP server,
-# which exits with "token not provided" when SLIDE_API_KEY is unset; stdin is
-# /dev/null so nothing can block.
+# version_at_least VERSION MAJOR MINOR: true when VERSION (e.g. 5.2.0,
+# v5.2.0-rc1) is MAJOR.MINOR or newer. Unparseable versions count as newer
+# so the `setup --help` probe below still decides.
+version_at_least() {
+	ver_rest=${1#v}
+	ver_major=${ver_rest%%.*}
+	ver_rest=${ver_rest#*.}
+	ver_minor=${ver_rest%%[.-]*}
+	case $ver_major$ver_minor in
+	'' | *[!0-9]*) return 0 ;;
+	esac
+	[ "$ver_major" -gt "$2" ] || { [ "$ver_major" -eq "$2" ] && [ "$ver_minor" -ge "$3" ]; }
+}
+
+# True when the binary ships the `setup` wizard (v5.2.0+). Releases before
+# 5.2.0 are never asked: they treat `setup` as a stray argument and would try
+# to start the MCP server. For newer ones `setup --help` must exit 0; the
+# token is unset and stdin is /dev/null so the probe cannot block.
 supports_setup() {
+	probe_version=$("$1" --version </dev/null 2>/dev/null) || return 1
+	version_at_least "${probe_version##* }" 5 2 || return 1
 	probe_out=$( (
 		unset SLIDE_API_KEY
 		exec "$1" setup --help
@@ -488,6 +504,12 @@ do_uninstall() {
 		say "SLIDE_NO_SETUP is set: MCP app registrations are left in place."
 		print_manual_removal
 	elif supports_setup "$BIN_PATH"; then
+		if ! has_tty && [ "$#" -eq 0 ]; then
+			say "No terminal is available to confirm which MCP apps to remove Slide from."
+			say "Re-run with --yes (every app found) or --hosts LIST, or first run:"
+			cmd "$BIN_PATH setup --remove"
+			die "$BIN_PATH was kept so you can retry"
+		fi
 		step "Removing the slide server from your MCP apps"
 		remove_status=0
 		run_wizard "$BIN_PATH" --remove "$@" || remove_status=$?

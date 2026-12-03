@@ -96,6 +96,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
+      # Go builds the real slide-mcp-server the tests also install and drive.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
       # Offline: fake releases served on 127.0.0.1, temp HOME and install dir.
       - run: scripts/test-install.sh
 
@@ -105,11 +110,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # Go builds the stub slide-mcp-server.exe the fake releases contain.
+      # Go builds the stub exes and the real slide-mcp-server.exe.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
       - name: Windows PowerShell 5.1
         shell: powershell
         run: ./scripts/test-install.ps1 -Shell powershell

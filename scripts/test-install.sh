@@ -7,9 +7,15 @@
 # HOME, TMPDIR and SLIDE_INSTALL_DIR and an otherwise empty environment. It
 # never touches the real HOME, PATH or any MCP app config.
 #
+# When Go is available it also builds the real slide-mcp-server from this
+# checkout and drives its `setup` wizard, but only in ways that need no token
+# and change nothing (--dry-run, --hosts claude-desktop, --remove), with no
+# app CLIs on PATH.
+#
 # Usage: scripts/test-install.sh
 #   TEST_SHELLS="sh dash"   shells to run install.sh with (default: sh, plus
 #                           dash when installed and different from sh)
+#   SKIP_REAL_BINARY=1      skip the real-binary cases
 
 set -euo pipefail
 
@@ -59,7 +65,9 @@ setup)
     if [ "$4" != 1 ]; then
         # Like releases before v5.2.0: "setup" is a stray argument, so the
         # MCP server starts if a token is set and fails fast otherwise.
+        echo "old-setup-invoked" >>"\$STUB_LOG"
         if [ -n "\${SLIDE_API_KEY:-}" ]; then
+            echo "old-setup-with-key" >>"\$STUB_LOG"
             echo "Slide MCP Server v$2 starting (mode=safe)..." >&2
             exit 0
         fi
@@ -120,6 +128,7 @@ make_release v9.2.0 9.2.0 1 corrupt
 make_release v9.3.0 9.3.0 1 no-entry
 make_release v9.4.0 9.4.0 1 no-checksums
 make_release v8.0.0 8.0.0 0
+make_release v5.1.0 5.1.0 0
 echo v9.0.0 >"$REL/LATEST"
 
 python3 -I "$SERVER" "$REL" "$WORK/port" &
@@ -152,6 +161,28 @@ make_uname_shim "$WORK/shim-linux-armv7" Linux armv7l
 make_uname_shim "$WORK/shim-windows" MINGW64_NT-10.0-19045 x86_64
 make_uname_shim "$WORK/shim-freebsd" FreeBSD amd64
 
+TOOLBIN="$WORK/toolbin"
+mkdir -p "$TOOLBIN"
+for tool in curl wget python3; do
+    if command -v "$tool" >/dev/null 2>&1; then ln -s "$(command -v "$tool")" "$TOOLBIN/$tool"; fi
+done
+
+# Real binary from this checkout, published as release v<its version>.
+REAL_TAG=""
+if [ -z "${SKIP_REAL_BINARY:-}" ] && command -v go >/dev/null 2>&1; then
+    mkdir -p "$STAGE/real"
+    (cd "$ROOT_DIR" && CGO_ENABLED=0 go build -trimpath -o "$STAGE/real/slide-mcp-server" .)
+    REAL_VERSION="$("$STAGE/real/slide-mcp-server" --version </dev/null | awk '{ print $NF }')"
+    REAL_TAG="v$REAL_VERSION"
+    mkdir -p "$REL/download/$REAL_TAG"
+    for plat in darwin-universal linux-amd64 linux-arm64; do
+        cp "$STAGE/real/slide-mcp-server" "$STAGE/real/slide-mcp-server-$plat"
+        COPYFILE_DISABLE=1 tar -czf "$REL/download/$REAL_TAG/slide-mcp-server-$REAL_TAG-$plat.tar.gz" \
+            -C "$STAGE/real" "slide-mcp-server-$plat"
+    done
+    (cd "$REL/download/$REAL_TAG" && sha256 ./*.tar.gz | sed 's#  \./#  #' >checksums.sha256)
+fi
+
 # -------------------------------------------------------------- harness
 
 ok_() { PASS=$((PASS + 1)); printf 'ok   - %s\n' "$1"; }
@@ -169,6 +200,8 @@ out_has() { grep -qF -- "$1" "$LAST_OUT"; }
 out_lacks() { ! grep -qF -- "$1" "$LAST_OUT"; }
 log_has() { [ -f "$STUB_LOG" ] && grep -qF -- "$1" "$STUB_LOG"; }
 log_empty() { [ ! -s "$STUB_LOG" ]; }
+home_empty() { [ -z "$(ls -A "$TEST_HOME")" ]; }
+log_lacks() { ! grep -qF -- "$1" "$STUB_LOG"; }
 rc_is() { [ "$RC" -eq "$1" ]; }
 rc_not() { [ "$RC" -ne "$1" ]; }
 installed_version() { "$INSTALL_DIR/slide-mcp-server" --version </dev/null 2>/dev/null | awk '{ print $NF }'; }
@@ -227,11 +260,10 @@ run_suite() {
     INSTALL_DIR="$WORK/$TEST_SH_NAME/bin"
     STUB_LOG="$WORK/$TEST_SH_NAME/stub.log"
     mkdir -p "$TEST_HOME" "$TEST_TMP"
-    # System tools only; the install dir is deliberately not on PATH.
-    BASE_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-    for tool in curl wget python3; do
-        if command -v "$tool" >/dev/null 2>&1; then BASE_PATH="$BASE_PATH:$(dirname "$(command -v "$tool")")"; fi
-    done
+    # System dirs plus only the tools the tests need, so no real MCP app CLI
+    # (claude, codex, code, cursor) can be found. The install dir is
+    # deliberately not on PATH.
+    BASE_PATH="$TOOLBIN:/usr/bin:/bin:/usr/sbin:/sbin"
 
     echo "# install.sh under $TEST_SH"
 
@@ -323,11 +355,17 @@ run_suite() {
     check "$s old release prints JSON config with absolute path" out_has "\"command\": \"$INSTALL_DIR/slide-mcp-server\","
     check "$s old release prints the pinned .mcpb URL" out_has "$BASE_URL/download/v8.0.0/slide-mcp-server.mcpb"
     check "$s old release never prints the token" out_lacks "tk_SECRET_OLD_RELEASE"
-    check "$s old release never runs setup" log_empty
+    check "$s old release probe runs without the token" log_lacks "old-setup-with-key"
+    check "$s old release never gets real setup args" log_lacks "--yes"
+
+    run_installer SLIDE_VERSION=v5.1.0 SLIDE_API_KEY=tk_SECRET_V510 -- --yes
+    check "$s v5.1.0 install exits 0" rc_is 0
+    check "$s v5.1.0 gets manual next steps" out_has "has no built-in setup wizard"
+    check "$s v5.1.0 is never asked about setup (version gate)" log_empty
 
     run_installer pipe SLIDE_VERSION=v9.1.0 SLIDE_API_KEY=tk_SECRET_WIZARD -- --yes --tools read-only
     check "$s curl|sh mode with setup args exits 0" rc_is 0
-    check "$s curl|sh mode upgrades 8.0.0 to 9.1.0" out_has "installed slide-mcp-server 9.1.0 (was 8.0.0)"
+    check "$s curl|sh mode upgrades 5.1.0 to 9.1.0" out_has "installed slide-mcp-server 9.1.0 (was 5.1.0)"
     check "$s setup receives the args after sh -s --" log_has "setup --yes --tools read-only"
     check "$s setup receives SLIDE_API_KEY from the environment" log_has "stub saw SLIDE_API_KEY"
     check "$s wizard run never prints the token" out_lacks "tk_SECRET_WIZARD"
@@ -348,6 +386,14 @@ run_suite() {
     check "$s failed setup returns its exit code" rc_is 3
     check "$s failed setup keeps the installed binary" version_is 9.1.0
     check "$s failed setup says how to retry" out_has "re-run setup any time"
+
+    if ! has_tty; then
+        run_installer -- --uninstall
+        check "$s --uninstall without a terminal or --yes is refused" rc_not 0
+        check "$s --uninstall without a terminal says how to proceed" out_has "Re-run with --yes"
+        check "$s --uninstall without a terminal keeps the binary" version_is 9.1.0
+        check "$s --uninstall without a terminal never calls setup" log_empty
+    fi
 
     run_installer -- --uninstall --yes
     check "$s --uninstall exits 0" rc_is 0
@@ -380,6 +426,29 @@ run_suite() {
     mv "$REL/LATEST.off" "$REL/LATEST"
     check "$s missing latest release is refused" rc_not 0
     check "$s missing latest release explains why" out_has "could not determine the latest release"
+
+    if [ -n "$REAL_TAG" ]; then
+        # Fresh HOME: the wget case above leaves ~/.wget-hsts behind.
+        rm -rf "$TEST_HOME"
+        mkdir -p "$TEST_HOME"
+        run_installer SLIDE_NO_SETUP=1 SLIDE_VERSION="$REAL_TAG" SLIDE_API_KEY=tk_SECRET_REAL
+        check "$s real binary installs $REAL_TAG" version_is "${REAL_TAG#v}"
+        check "$s real binary: setup is detected (wizard hint shown)" out_has "$INSTALL_DIR/slide-mcp-server setup"
+        check "$s real binary: no manual fallback" out_lacks "has no built-in setup wizard"
+
+        run_installer SLIDE_VERSION="$REAL_TAG" -- --yes --hosts claude-desktop --dry-run
+        check "$s real setup (claude-desktop, dry run) exits 0" rc_is 0
+        check "$s real setup runs in dry-run mode" out_has "DRY RUN"
+        check "$s real setup points Claude Desktop at the .mcpb" out_has "slide-mcp-server.mcpb"
+
+        run_installer -- --uninstall --yes --dry-run
+        check "$s real setup --remove (dry run) then uninstall exits 0" rc_is 0
+        check "$s real uninstall deletes the binary" not_installed
+        check "$s real setup --remove found nothing to change" out_has "nothing to remove"
+        check "$s real setup never touched the temp HOME" home_empty
+    else
+        echo "skip - real binary cases (go not found or SKIP_REAL_BINARY set)"
+    fi
 
     rm -f "$INSTALL_DIR/slide-mcp-server"
 }

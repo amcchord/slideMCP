@@ -232,11 +232,24 @@
         return [pscustomobject]@{ ExitCode = $code; Output = $text }
     }
 
-    # True when the binary ships the `setup` wizard (newer than v5.1.0). Older
-    # releases treat `setup` as a stray argument and try to start the MCP
-    # server, which exits with "token not provided" when SLIDE_API_KEY is
-    # unset; stdin is empty so nothing can block.
+    # True when VersionText (e.g. 5.2.0, v5.2.0-rc1) is Major.Minor or newer.
+    # Unparseable versions count as newer so the `setup --help` probe decides.
+    function Test-VersionAtLeast([string]$VersionText, [int]$Major, [int]$Minor) {
+        if (-not ($VersionText -match '^v?([0-9]+)\.([0-9]+)')) { return $true }
+        $ma = [int]$Matches[1]
+        $mi = [int]$Matches[2]
+        return ($ma -gt $Major -or ($ma -eq $Major -and $mi -ge $Minor))
+    }
+
+    # True when the binary ships the `setup` wizard (v5.2.0+). Releases
+    # before 5.2.0 are never asked: they treat `setup` as a stray argument
+    # and would try to start the MCP server. For newer ones `setup --help`
+    # must exit 0; the token is unset and stdin is empty so it cannot block.
     function Test-SetupSupport([string]$Exe) {
+        $ver = Invoke-Captured $Exe @('--version')
+        if ($ver.ExitCode -ne 0) { return $false }
+        $verText = @($ver.Output.Trim() -split '\s+')[-1]
+        if (-not (Test-VersionAtLeast $verText 5 2)) { return $false }
         $savedKey = $env:SLIDE_API_KEY
         try {
             Remove-Item Env:SLIDE_API_KEY -ErrorAction SilentlyContinue
@@ -466,6 +479,12 @@
                 Write-Line 'SLIDE_NO_SETUP is set: MCP app registrations are left in place.'
                 Write-ManualRemoval
             } elseif (Test-SetupSupport $dest) {
+                if (-not (Test-Interactive) -and $SetupArgs.Count -eq 0) {
+                    Write-Line 'No interactive console is available to confirm which MCP apps to remove Slide from.'
+                    Write-Line 'Re-run with --yes (every app found) or --hosts LIST, or first run:'
+                    Write-Cmd "& `"$dest`" setup --remove"
+                    throw "$dest was kept so you can retry"
+                }
                 Write-Step 'Removing the slide server from your MCP apps'
                 & $dest setup --remove @SetupArgs
                 $code = $LASTEXITCODE
