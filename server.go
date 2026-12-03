@@ -82,10 +82,10 @@ Glossary (Slide-specific - terms below are always interpreted in the Slide sense
 - device      = a physical Slide backup appliance (the "Slide box"). ID prefix d_xxxxxxxxxxxx.
 - agent       = a backup agent installed on a protected server / endpoint. ID prefix a_xxxxxxxxxxxx.
 - snapshot    = a point-in-time backup (restore point). ID prefix s_xxxxxxxxxxxx.
-- restore     = a session that mounts files from a snapshot so they can be browsed or pushed back.
-- VM          = a recovery VM booted from a snapshot on a Slide device. ID prefix v_xxxxxxxxxxxx.
+- file restore = a session that mounts a snapshot's files so they can be browsed or pushed back. ID prefix fr_xxxxxxxxxxxx.
+- VM          = a recovery VM booted from a snapshot on a Slide device. ID prefix virt_xxxxxxxxxxxx.
 - hypervisor  = a connected Hyper-V host whose VMs can be protected agentlessly (slide_agents protect_vm). ID prefix hv_xxxxxxxxxxxx.
-- alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.). Has an API priority (critical..informational) and category.
+- alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.). ID prefix al_xxxxxxxxxxxx. Has an API priority (critical..informational) and category.
 - SaaS tenant / resource = a customer's Microsoft 365 org (tnt_) / a mailbox, OneDrive user, SharePoint site, group or Team in it (res_). A SaaS recovery point is a "snapshot" (snp_) in the API.
 - report      = a saved per-client BCDR summary that Slide can email on a schedule. ID prefix rep_xxxxxxxxxxxx.
 
@@ -106,7 +106,8 @@ Tool families:
 - slide_files    -> file search + restore + push (the headline "find and restore X" workflow).
 - slide_recovery -> boot recovery VMs, export disk images, manage DR networks.
 - slide_audit    -> account audit log queries (compliance / "what changed?").
-- slide_clients / slide_admin                                -> client + user/account management; client reports + schedules (slide_clients); read-only billing - invoices, credit memos, quotes, subscriptions/licenses, PDFs saved locally (slide_admin).
+- slide_clients  -> MSP clients, client reports + report schedules.
+- slide_admin    -> users and accounts (read), account alert emails, read-only billing (invoices, credit memos, quotes, subscriptions/licenses; PDFs saved locally).
 - slide_devices / slide_agents / slide_snapshots / slide_backups / slide_alerts -> lower-level CRUD with task-oriented additions (triage, status_for_client, recent_for_agent).
 - slide_saas     -> SaaS Backup for Microsoft 365: tenants, resources, backups, Discovery, recovery-point browse/search, download links, restore back into the tenant.
 
@@ -127,12 +128,12 @@ Worked examples (user question -> first tool call you should make):
 - "What unresolved alerts do I have?"                      -> slide_alerts operation=triage
 - "What changed in the last 24 hours?"                     -> slide_audit operation=recent
 - "Recover Bob's deleted email about the Q3 contract"      -> slide_saas operation=search name_hint=Bob application_type=exchange query="Q3 contract"
-- "Email ACME a monthly backup report"                     -> slide_clients operation=create_report name_hint=ACME ... then set_report_schedule
+- "Email ACME a monthly backup report"                     -> slide_clients operation=list (find ACME's client_id), then create_report client_id=... and set_report_schedule
 - "How many Slide licenses do we have?"                    -> slide_admin operation=list_subscriptions
 
-Identifying agents/devices/clients: every tool that needs an *_id ALSO accepts name_hint. Use name_hint when the user gives you a hostname, display name, or partial match ("Bob's laptop", "ACME", "DC-01"). The server resolves it server-side and returns the resolved object in the response. If multiple matches exist you'll get a structured "ambiguous" error with candidates - relay those to the user and re-call with the chosen id.
+Identifying things by name: operations that take an agent, device, client, report, hypervisor or SaaS tenant/resource ID generally also accept name_hint (a hostname, display name or client/tenant name - "Bob's laptop", "ACME", "DC-01"); each tool's schema says where. Reads match exact > prefix > substring. Operations that change something act only on an exact (case-insensitive) name or an explicit *_id: a single partial match returns name_hint_error=confirmation_required with the candidate - confirm it with the user, then re-call with its *_id. Several matches return name_hint_error=ambiguous with candidates to relay. A response resolved from a name carries _resolved naming what was used.
 
-Every list-returning operation supports format=summary|compact|detailed and fields=a,b,c projection. Default is summary - opt up to detailed only when you need the full payload. Pass hints=off if you want to suppress the next_steps array we append to most responses.`
+Responses are JSON; lists carry pagination.next_offset (pass it back as offset). Most operations accept fields=a,b,c (projection) and format=summary|compact|detailed - summary gives one-line entries where an operation has a summary view and is otherwise the same as compact. Pass hints=off to suppress the next_steps array appended to most responses.`
 }
 
 // runOneShotTool runs a single tool by name with the supplied JSON arguments

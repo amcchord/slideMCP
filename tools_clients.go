@@ -24,7 +24,7 @@ func handleClientsTool(args map[string]interface{}) (string, error) {
 	for op, spec := range reportResolutions() {
 		resolutions[op] = spec
 	}
-	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_clients", ops, resolutions), args)
+	return HandleToolWithOperations(CreateToolConfigWithResolutions("slide_clients", shapeOperations(ops), resolutions), args)
 }
 
 var clientsOperationEnums = append([]string{"list", "get", "create", "update", "delete"}, reportOperationEnums...)
@@ -42,7 +42,7 @@ func getClientsToolInfo() ToolInfo {
 		},
 		"name_hint": map[string]interface{}{
 			"type": "string",
-			"description": "Alternative to an explicit ID (case-insensitive exact > prefix > substring match). " +
+			"description": "Alternative to an explicit ID (case-insensitive). Reads accept a prefix/substring; operations that change something need an exact name or an explicit *_id. " +
 				"`get` / `update` / `delete` / `create_report` / `list_reports`: a client name. " +
 				"Single-report operations except `send_report`: a report name or its client's name.",
 		},
