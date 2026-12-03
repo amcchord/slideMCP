@@ -38,6 +38,10 @@ type ServerConfig struct {
 	BaseURL       string
 	ToolsMode     string
 	DisabledTools []string
+	// ExternalHelpers opts in to the third-party slide.recipes helpers
+	// (RDP bookmark upload, browser VNC viewer link). Off by default;
+	// set with --external-helpers or SLIDE_EXTERNAL_HELPERS=1.
+	ExternalHelpers bool
 }
 
 // NewServerConfig creates a new configuration with defaults.
@@ -65,6 +69,9 @@ func (c *ServerConfig) SetDisabledTools(disabledToolsStr string) {
 // ValidateToolsMode validates that the tools mode is valid, mapping legacy
 // names through the alias table.
 func (c *ServerConfig) ValidateToolsMode() error {
+	// The .mcpb tools_mode field is free text: accept " Safe " as safe
+	// instead of refusing to start.
+	c.ToolsMode = strings.ToLower(strings.TrimSpace(c.ToolsMode))
 	if c.ToolsMode == "" {
 		c.ToolsMode = ToolsSafe
 		return nil
