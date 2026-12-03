@@ -23,19 +23,19 @@ import (
 // keeps working as an alias for slide://overview/inventory so existing
 // Claude Desktop installs that cached the old context resource don't break.
 const (
-	resourceURIInventory       = "slide://overview/inventory"
-	resourceURIHealth          = "slide://overview/health"
-	resourceURIAlertsOpen      = "slide://alerts/unresolved"
-	resourceURIAuditRecent     = "slide://audit/recent"
-	resourceURIDocsOpenAPI     = "slide://docs/openapi"
-	resourceURIWelcome         = "slide://welcome"
-	resourceURIHelpGlossary    = "slide://help/glossary"
+	resourceURIInventory        = "slide://overview/inventory"
+	resourceURIHealth           = "slide://overview/health"
+	resourceURIAlertsOpen       = "slide://alerts/unresolved"
+	resourceURIAuditRecent      = "slide://audit/recent"
+	resourceURIDocsOpenAPI      = "slide://docs/openapi"
+	resourceURIWelcome          = "slide://welcome"
+	resourceURIHelpGlossary     = "slide://help/glossary"
 	resourceURIHelpTroubleshoot = "slide://help/troubleshoot"
-	resourceURITplClient       = "slide://client/{client_id}"
-	resourceURITplDevice       = "slide://device/{device_id}"
-	resourceURITplAgent        = "slide://agent/{agent_id}"
-	resourceURITplAgentRecents = "slide://agent/{agent_id}/snapshots/recent"
-	resourceURILegacyContext   = "slide://context/clients-devices-agents"
+	resourceURITplClient        = "slide://client/{client_id}"
+	resourceURITplDevice        = "slide://device/{device_id}"
+	resourceURITplAgent         = "slide://agent/{agent_id}"
+	resourceURITplAgentRecents  = "slide://agent/{agent_id}/snapshots/recent"
+	resourceURILegacyContext    = "slide://context/clients-devices-agents"
 )
 
 // registerResources wires every v5 resource onto the SDK server.

@@ -152,11 +152,11 @@ func envSnapshot() map[string]interface{} {
 		return fmt.Sprintf("%s...%s (len=%d)", v[:4], v[n-2:], n)
 	}
 	return map[string]interface{}{
-		"SLIDE_API_KEY":         mask(os.Getenv("SLIDE_API_KEY")),
-		"SLIDE_API_KEY_set":     os.Getenv("SLIDE_API_KEY") != "",
-		"SLIDE_BASE_URL":        os.Getenv("SLIDE_BASE_URL"),
-		"SLIDE_TOOLS":           os.Getenv("SLIDE_TOOLS"),
-		"SLIDE_DISABLED_TOOLS":  os.Getenv("SLIDE_DISABLED_TOOLS"),
+		"SLIDE_API_KEY":        mask(os.Getenv("SLIDE_API_KEY")),
+		"SLIDE_API_KEY_set":    os.Getenv("SLIDE_API_KEY") != "",
+		"SLIDE_BASE_URL":       os.Getenv("SLIDE_BASE_URL"),
+		"SLIDE_TOOLS":          os.Getenv("SLIDE_TOOLS"),
+		"SLIDE_DISABLED_TOOLS": os.Getenv("SLIDE_DISABLED_TOOLS"),
 	}
 }
 
@@ -299,11 +299,11 @@ func gatherDebugInfo() map[string]interface{} {
 	}
 
 	runtimeInfo := map[string]interface{}{
-		"uptime_sec":  int64(time.Since(startedAt).Seconds()),
-		"goroutines":  runtime.NumGoroutine(),
-		"cpus":        runtime.NumCPU(),
-		"heap_mb":     memStats.HeapAlloc / 1024 / 1024,
-		"sys_mb":      memStats.Sys / 1024 / 1024,
+		"uptime_sec": int64(time.Since(startedAt).Seconds()),
+		"goroutines": runtime.NumGoroutine(),
+		"cpus":       runtime.NumCPU(),
+		"heap_mb":    memStats.HeapAlloc / 1024 / 1024,
+		"sys_mb":     memStats.Sys / 1024 / 1024,
 	}
 
 	probes := map[string]interface{}{}

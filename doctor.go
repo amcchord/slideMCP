@@ -99,7 +99,7 @@ func authErrorHint(err error) string {
 		return ""
 	}
 	return strings.TrimSpace(`
-Your Slide API token was rejected by api.slide.tech (HTTP ` + fmt.Sprintf("%d", apiErr.StatusCode) + `).
+Your Slide API token was rejected by api.slide.tech (HTTP `+fmt.Sprintf("%d", apiErr.StatusCode)+`).
 
 To fix:
   1. Open https://console.slide.tech and sign in.

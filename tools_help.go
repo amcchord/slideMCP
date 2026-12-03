@@ -39,14 +39,14 @@ var helpExamplesMD string
 
 func handleHelpTool(args map[string]interface{}) (string, error) {
 	return HandleToolWithOperations(CreateToolConfig("slide_help", ToolOperations{
-		"getting_started":  handleHelpGettingStarted,
-		"examples":         handleHelpExamples,
-		"glossary":         handleHelpGlossary,
-		"troubleshoot":     handleHelpTroubleshoot,
-		"list_prompts":     handleHelpListPrompts,
-		"list_resources":   handleHelpListResources,
-		"what_can_you_do":  handleHelpWhatCanYouDo,
-		"debug":            handleHelpDebug,
+		"getting_started": handleHelpGettingStarted,
+		"examples":        handleHelpExamples,
+		"glossary":        handleHelpGlossary,
+		"troubleshoot":    handleHelpTroubleshoot,
+		"list_prompts":    handleHelpListPrompts,
+		"list_resources":  handleHelpListResources,
+		"what_can_you_do": handleHelpWhatCanYouDo,
+		"debug":           handleHelpDebug,
 	}), args)
 }
 
@@ -212,15 +212,15 @@ func handleHelpWhatCanYouDo(_ map[string]interface{}) (string, error) {
 	out := map[string]interface{}{
 		"permission_tier": mode,
 		"always_available": map[string]interface{}{
-			"description": "Available in every permission tier (read-only, safe, full).",
+			"description":  "Available in every permission tier (read-only, safe, full).",
 			"capabilities": always,
 		},
 		"requires_safe_or_full": map[string]interface{}{
-			"description": "Available in `safe` (the default) and `full`. Blocked in `read-only`.",
+			"description":  "Available in `safe` (the default) and `full`. Blocked in `read-only`.",
 			"capabilities": safeOnly,
 		},
 		"requires_full": map[string]interface{}{
-			"description": "Available only in `full` (irreversible / power-cycle operations).",
+			"description":  "Available only in `full` (irreversible / power-cycle operations).",
 			"capabilities": fullOnly,
 		},
 		"note": fmt.Sprintf("Current tier is %q. Change it in Claude Desktop -> Settings -> Extensions -> Slide Backup -> Tool permissions.", mode),

@@ -225,10 +225,10 @@ type ResolutionSpec struct {
 //     (no resolution attempted - the existing requireString-in-handler
 //     path will use that value).
 //   - Else if args["name_hint"] is a non-empty string, fuzzy-match and:
-//     * 0 matches  -> hintResp is a JSON payload describing the miss.
-//     * 1 match    -> args[idKey] gets the resolved ID written into it,
-//                     return ("", "", nil) so the handler proceeds.
-//     * 2+ matches -> hintResp is a JSON payload describing the candidates.
+//   - 0 matches  -> hintResp is a JSON payload describing the miss.
+//   - 1 match    -> args[idKey] gets the resolved ID written into it,
+//     return ("", "", nil) so the handler proceeds.
+//   - 2+ matches -> hintResp is a JSON payload describing the candidates.
 //   - Else: return ("", "", nil) - the handler's own missing-id error
 //     fires when it does its requireString check.
 func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp string, err error) {
