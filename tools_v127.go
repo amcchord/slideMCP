@@ -201,12 +201,12 @@ func handleAgentSetRetention(args map[string]interface{}) (string, error) {
 	}
 	maxAge, ok := optionalInt(args, "retention_policy_max_age_months")
 	if !ok {
-		return "", fmt.Errorf("retention_policy_max_age_months is required (one of 3, 6, 12, 24, 36, 84)")
+		return "", fmt.Errorf("retention_policy_max_age_months is required (one of 1, 3, 6, 12, 24, 36, 84)")
 	}
 	switch maxAge {
-	case 3, 6, 12, 24, 36, 84:
+	case 1, 3, 6, 12, 24, 36, 84:
 	default:
-		return "", fmt.Errorf("retention_policy_max_age_months must be one of 3, 6, 12, 24, 36, 84 (got %d)", maxAge)
+		return "", fmt.Errorf("retention_policy_max_age_months must be one of 1, 3, 6, 12, 24, 36, 84 (got %d)", maxAge)
 	}
 	payload := map[string]interface{}{
 		"local_retention_policy": LocalRetentionPolicy{

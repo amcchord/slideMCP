@@ -126,11 +126,14 @@ func getAgentsToolInfo() ToolInfo {
 				// list
 				"limit": map[string]interface{}{
 					"type":        "number",
-					"description": "Number of results per page (max 50) - used with 'list' operation",
+					"description": "Number of results per page (max 50) - used with list operations",
+					"minimum":     1,
+					"maximum":     50,
 				},
 				"offset": map[string]interface{}{
 					"type":        "number",
-					"description": "Pagination offset - used with 'list' operation",
+					"description": "Pagination offset - used with list operations",
+					"minimum":     0,
 				},
 				"device_id": map[string]interface{}{
 					"type":        "string",
@@ -283,6 +286,7 @@ func getAgentsToolInfo() ToolInfo {
 				"memory_mb": map[string]interface{}{
 					"type":        "number",
 					"description": "Default memory in MB for restores - used with 'set_restore_defaults'.",
+					"enum":        []int{4096, 6144, 8192, 12288, 16384, 24576, 28672, 32768, 49152, 65536, 98304, 131072, 163840, 196608, 229376, 262144},
 				},
 				"disk_bus": map[string]interface{}{
 					"type":        "string",

@@ -65,10 +65,13 @@ func getDevicesToolInfo() ToolInfo {
 				"limit": map[string]interface{}{
 					"type":        "number",
 					"description": "Number of results per page (max 50) - used with list operations",
+					"minimum":     1,
+					"maximum":     50,
 				},
 				"offset": map[string]interface{}{
 					"type":        "number",
 					"description": "Pagination offset - used with list operations",
+					"minimum":     0,
 				},
 				"client_id": map[string]interface{}{
 					"type":        "string",
@@ -81,7 +84,7 @@ func getDevicesToolInfo() ToolInfo {
 				"sort_by": map[string]interface{}{
 					"type":        "string",
 					"description": "Sort by field - used with list operations",
-					"enum":        []string{"hostname", "created"},
+					"enum":        []string{"hostname"},
 				},
 				// device parameters
 				"device_id": map[string]interface{}{
@@ -109,6 +112,7 @@ func getDevicesToolInfo() ToolInfo {
 				"network_mode": map[string]interface{}{
 					"type":        "string",
 					"description": "Network mode - used with update_network and VLAN operations.",
+					"enum":        []string{"dhcp", "static"},
 				},
 				"network_address": map[string]interface{}{
 					"type":        "string",
