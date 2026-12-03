@@ -56,12 +56,10 @@ func devicesToolInfo() ToolInfo {
 			"REACH FOR THIS whenever the user mentions a Slide device, Slide box, Slide appliance, " +
 			"'reboot the Slide', 'power off the Slide', 'change Slide network settings', VLAN on a Slide, " +
 			"'is my Slide device online', or device-level network / hardware administration. " +
-			"Operations: list, get, update, poweroff, reboot, " +
-			"plus v1.27.0 additions: get_network / update_network (device-level network config) and " +
-			"list_vlans / get_vlan / create_vlan / update_vlan / delete_vlan (per-device virtual interfaces). " +
-			"Single-device operations accept device_id OR name_hint. " +
-			"Get/list responses now include device_warranty_expiration_date, network_update_pending and multi_tenant; " +
-			"update can set multi_tenant (provider-only Box mode that hosts agents from multiple clients).",
+			"Operations: list, get, update (names, client, multi_tenant - a provider-only Box hosting agents from several clients), " +
+			"poweroff, reboot, get_network / update_network (device network config), " +
+			"list_vlans / get_vlan / create_vlan / update_vlan / delete_vlan. " +
+			"Single-device operations accept device_id OR name_hint.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -164,39 +162,10 @@ func devicesToolInfo() ToolInfo {
 			},
 			"required": []string{"operation"},
 			"allOf": []map[string]interface{}{
-				{"if": ifOp("get"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("update"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("poweroff"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("reboot"), "then": reqEither("device_id", "name_hint")},
-
-				// v1.27.0
-				{"if": ifOp("get_network"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("update_network"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("list_vlans"), "then": reqEither("device_id", "name_hint")},
-				{"if": ifOp("get_vlan"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("device_id", "name_hint"),
-						req("vlan_id"),
-					},
-				}},
-				{"if": ifOp("create_vlan"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("device_id", "name_hint"),
-						req("name", "vlan_tag", "network_mode"),
-					},
-				}},
-				{"if": ifOp("update_vlan"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("device_id", "name_hint"),
-						req("vlan_id"),
-					},
-				}},
-				{"if": ifOp("delete_vlan"), "then": map[string]interface{}{
-					"allOf": []map[string]interface{}{
-						reqEither("device_id", "name_hint"),
-						req("vlan_id"),
-					},
-				}},
+				{"if": ifOps("get", "update", "poweroff", "reboot", "get_network", "update_network", "list_vlans"),
+					"then": reqEither("device_id", "name_hint")},
+				{"if": ifOps("get_vlan", "update_vlan", "delete_vlan"), "then": withReq(reqEither("device_id", "name_hint"), "vlan_id")},
+				{"if": ifOp("create_vlan"), "then": withReq(reqEither("device_id", "name_hint"), "name", "vlan_tag", "network_mode")},
 			},
 		},
 	}

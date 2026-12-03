@@ -682,7 +682,7 @@ func specSchemaRequirements(schema map[string]interface{}, op string, current ma
 		ifc, _ := c["if"].(map[string]interface{})
 		ifProps, _ := ifc["properties"].(map[string]interface{})
 		opConst, _ := ifProps["operation"].(map[string]interface{})
-		if opConst["const"] != op {
+		if opConst["const"] != op && !contains(toStringSlice(opConst["enum"]), op) {
 			continue
 		}
 		applies := true
@@ -2067,4 +2067,44 @@ func TestSpecContractTextReferences(t *testing.T) {
 			t.Errorf("specKnownTextIssues entry %q (%s) no longer occurs: delete it", known, owner)
 		}
 	}
+}
+
+// TestSchemaConditionalsAreEnforced drops each per-operation requirement
+// in turn and expects the server's input-schema validation (not a handler)
+// to reject the call, so grouped `if` blocks (operation enum) and
+// withReq / reqEither combinations stay effective.
+func TestSchemaConditionalsAreEnforced(t *testing.T) {
+	fake := newSpecFakeAPI(t, ToolsFull)
+	checked := 0
+	for _, info := range allToolInfos() {
+		schema := toolSchemaJSON(t, info)
+		for _, op := range operationsFromInfo(t, info) {
+			base, _ := specOpArgs(t, fake.doc, info, op, false, false)
+			for k, v := range specContractTable[info.Name][op].Args {
+				if v != nil {
+					base[k] = v
+				}
+			}
+			required, anyOf := specSchemaRequirements(schema, op, base)
+			groups := anyOf
+			for _, r := range required {
+				groups = append(groups, []string{r})
+			}
+			for _, group := range groups {
+				args := map[string]interface{}{}
+				for k, v := range base {
+					args[k] = v
+				}
+				for _, f := range group {
+					delete(args, f)
+				}
+				text, isErr, _ := specCallTool(t, info.Name, args)
+				checked++
+				if !isErr || !strings.Contains(text, "schema") {
+					t.Errorf("%s/%s without %v was not rejected by the input schema: %s", info.Name, op, group, specTrim(text))
+				}
+			}
+		}
+	}
+	t.Logf("%d per-operation requirements checked", checked)
 }

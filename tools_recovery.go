@@ -136,45 +136,28 @@ func getRecoveryToolInfo() ToolInfo {
 			"REACH FOR THIS whenever the user mentions disaster recovery, DR, BCDR, RTO, failover, " +
 			"'boot a VM from a snapshot', 'recovery VM', 'spin up a recovered server', 'image export' (VHD/VHDX/VMDK/QCOW2/RAW, shareable over SMB/NFS/iSCSI), " +
 			"RDP into a recovered server, DR network, VPN/WireGuard/IPSec to a recovered VM, or 'I need to fail over to a Slide snapshot'. " +
-			"Three families: " +
-			"VMs (`list_vms`, `get_vm`, `boot_vm` <- creates a running VM from a snapshot; purpose=disaster + boot_mods=[enable_slide_agent] keeps backups running from a Disaster VM, " +
-			"`update_vm` to start/stop/pause, `delete_vm`, `get_rdp_bookmark`), " +
-			"image exports (`list_images`, `get_image`, `export_image` <- VHD/VHDX/VMDK/QCOW2/RAW for external virtualization, `update_image` to toggle NFS/iSCSI sharing, `delete_image`, `browse_image`), " +
-			"and DR networks for booted VMs (`list_networks`/`get_network`/`create_network`/`update_network`/`delete_network` plus `create_ipsec`/`create_port_forward`/`create_wg_peer` and matching update/delete). " +
-			"Use this when the user wants to actually recover something - boot a server, get a disk image, set up VPN access to recovered VMs.",
+			"VMs: `list_vms`, `get_vm`, `boot_vm` (a running VM from a snapshot; purpose=disaster + boot_mods=[enable_slide_agent] keeps backups running from a Disaster VM), " +
+			"`update_vm` (start/stop/pause, resources, network), `delete_vm`, `get_rdp_bookmark`. " +
+			"Image exports: `list_images`, `get_image`, `export_image`, `update_image` (NFS/iSCSI sharing), `delete_image`, `browse_image`. " +
+			"DR networks for booted VMs: `list_networks`, `get_network`, `create_network`, `update_network`, `delete_network`, " +
+			"plus create_*/update_*/delete_* for ipsec, port_forward and wg_peer (create_wg_peer returns the peer's one-time private key and a WireGuard config).",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
 			"properties": props,
 			"required":   []string{"operation"},
 			"allOf": []map[string]interface{}{
-				{"if": ifOp("get_vm"), "then": req("virt_id")},
+				{"if": ifOps("get_vm", "update_vm", "delete_vm", "get_rdp_bookmark"), "then": req("virt_id")},
 				{"if": ifOp("boot_vm"), "then": req("snapshot_id", "device_id")},
-				{"if": ifOp("update_vm"), "then": req("virt_id")},
-				{"if": ifOp("delete_vm"), "then": req("virt_id")},
-				{"if": ifOp("get_rdp_bookmark"), "then": req("virt_id")},
-
-				{"if": ifOp("get_image"), "then": req("image_export_id")},
+				{"if": ifOps("get_image", "update_image", "delete_image", "browse_image"), "then": req("image_export_id")},
 				{"if": ifOp("export_image"), "then": req("snapshot_id", "device_id", "image_type")},
-				{"if": ifOp("update_image"), "then": req("image_export_id")},
-				{"if": ifOp("delete_image"), "then": req("image_export_id")},
-				{"if": ifOp("browse_image"), "then": req("image_export_id")},
-
-				{"if": ifOp("get_network"), "then": req("network_id")},
+				{"if": ifOps("get_network", "update_network", "delete_network"), "then": req("network_id")},
 				{"if": ifOp("create_network"), "then": req("name", "type")},
-				{"if": ifOp("update_network"), "then": req("network_id")},
-				{"if": ifOp("delete_network"), "then": req("network_id")},
-
 				{"if": ifOp("create_ipsec"), "then": req("network_id", "name", "remote_addrs", "remote_networks")},
-				{"if": ifOp("update_ipsec"), "then": req("network_id", "ipsec_id")},
-				{"if": ifOp("delete_ipsec"), "then": req("network_id", "ipsec_id")},
-
+				{"if": ifOps("update_ipsec", "delete_ipsec"), "then": req("network_id", "ipsec_id")},
 				{"if": ifOp("create_port_forward"), "then": req("network_id", "proto", "dest")},
-				{"if": ifOp("update_port_forward"), "then": req("network_id", "port_forward_id")},
-				{"if": ifOp("delete_port_forward"), "then": req("network_id", "port_forward_id")},
-
+				{"if": ifOps("update_port_forward", "delete_port_forward"), "then": req("network_id", "port_forward_id")},
 				{"if": ifOp("create_wg_peer"), "then": req("network_id", "peer_name")},
-				{"if": ifOp("update_wg_peer"), "then": req("network_id", "wg_peer_id")},
-				{"if": ifOp("delete_wg_peer"), "then": req("network_id", "wg_peer_id")},
+				{"if": ifOps("update_wg_peer", "delete_wg_peer"), "then": req("network_id", "wg_peer_id")},
 			},
 		},
 	}
