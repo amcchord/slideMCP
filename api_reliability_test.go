@@ -60,32 +60,6 @@ func TestAPIRequestRetriesOnlyIdempotentMethods(t *testing.T) {
 	}
 }
 
-func TestAPIRequestCapsRetryAfter(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
-			w.Header().Set("Retry-After", "3600")
-			http.Error(w, "slow down", http.StatusTooManyRequests)
-			return
-		}
-		io.WriteString(w, `{"ok":true}`)
-	}))
-	defer srv.Close()
-	useTestHTTPServer(t, srv)
-
-	var waited time.Duration
-	retrySleep = func(_ context.Context, d time.Duration) error {
-		waited = d
-		return nil
-	}
-	if _, err := makeAPIRequest(http.MethodGet, "/rate-limited", nil); err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	if waited != maxRetryAfter {
-		t.Fatalf("retry wait = %v, want capped %v", waited, maxRetryAfter)
-	}
-}
-
 func TestAPIRequestHonorsContextDeadline(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()

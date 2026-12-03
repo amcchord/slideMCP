@@ -2,6 +2,8 @@ module slide-mcp-server
 
 go 1.26.0
 
+toolchain go1.27.4
+
 require github.com/mark3labs/mcp-go v1.7.0
 
 require (

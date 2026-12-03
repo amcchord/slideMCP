@@ -23,6 +23,28 @@ jobs:
       - run: go test -race -shuffle=on ./...
       - run: go vet ./...
 
+  static-analysis:
+    name: staticcheck and govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      # go.mod pins `toolchain go1.27.4`; print what actually runs so a
+      # stdlib finding can be traced to the toolchain in use.
+      - run: go version
+      # Versions pinned in the Makefile (lint / vulncheck targets); both
+      # support the go 1.26 directive and the Go 1.27 toolchain.
+      - run: make lint
+      - run: make vulncheck
+      - name: Generated code is current
+        run: |
+          go generate ./...
+          git diff --exit-code -- permissions_gen.go
+
   cross-build:
     name: Cross-platform build
     runs-on: ubuntu-latest

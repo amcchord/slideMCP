@@ -6,6 +6,7 @@ package main
 // reads rather than one API request per client and device.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -19,6 +20,13 @@ import (
 // pagination loops. The API caps limit at 50, so account-wide operations must
 // not silently treat the first page as the whole account.
 func fetchAllPaginated[T any](endpoint string) ([]T, error) {
+	return fetchAllPaginatedContext[T](context.Background(), endpoint)
+}
+
+// fetchAllPaginatedContext is fetchAllPaginated bounded by ctx (normally the
+// tool-call context from requestContext(args)), so a cancelled tools/call
+// stops paging.
+func fetchAllPaginatedContext[T any](ctx context.Context, endpoint string) ([]T, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parse paginated endpoint %q: %w", endpoint, err)
@@ -38,7 +46,7 @@ func fetchAllPaginated[T any](endpoint string) ([]T, error) {
 	for {
 		query.Set("offset", strconv.Itoa(offset))
 		u.RawQuery = query.Encode()
-		body, requestErr := makeAPIRequest("GET", u.String(), nil)
+		body, requestErr := makeAPIRequestContext(ctx, "GET", u.String(), nil)
 		if requestErr != nil {
 			return nil, requestErr
 		}
@@ -61,7 +69,7 @@ func fetchAllPaginated[T any](endpoint string) ([]T, error) {
 	}
 }
 
-func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
+func fetchInventoryEntities(ctx context.Context) ([]Client, []Device, []Agent, error) {
 	var (
 		clients []Client
 		devices []Device
@@ -72,15 +80,15 @@ func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		clients, errs[0] = fetchAllPaginated[Client]("/v1/client")
+		clients, errs[0] = fetchAllPaginatedContext[Client](ctx, "/v1/client")
 	}()
 	go func() {
 		defer wg.Done()
-		devices, errs[1] = fetchAllPaginated[Device]("/v1/device")
+		devices, errs[1] = fetchAllPaginatedContext[Device](ctx, "/v1/device")
 	}()
 	go func() {
 		defer wg.Done()
-		agents, errs[2] = fetchAllPaginated[Agent]("/v1/agent")
+		agents, errs[2] = fetchAllPaginatedContext[Agent](ctx, "/v1/agent")
 	}()
 	wg.Wait()
 
@@ -93,8 +101,8 @@ func fetchInventoryEntities() ([]Client, []Device, []Agent, error) {
 	return clients, devices, agents, nil
 }
 
-func listAllClientsDevicesAndAgents(_ map[string]interface{}) (string, error) {
-	clients, devices, agents, err := fetchInventoryEntities()
+func listAllClientsDevicesAndAgents(args map[string]interface{}) (string, error) {
+	clients, devices, agents, err := fetchInventoryEntities(requestContext(args))
 	if err != nil {
 		return "", err
 	}

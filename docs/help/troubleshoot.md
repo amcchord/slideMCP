@@ -1,20 +1,44 @@
 # Troubleshooting the Slide MCP extension
 
-## "Your Slide API token is invalid or expired"
+## "Your Slide API token is invalid or expired" (HTTP 401)
 
-The token currently configured in Claude Desktop's Extensions settings
-isn't accepted by api.slide.tech. To fix:
+Slide answers `401 err_unauthorized` when the token is invalid, revoked,
+or expired. Tokens can be permission-scoped and expire after **90 days
+by default**, so a token that worked last quarter may simply have run
+out. A `401` on one endpoint while other tools work means something
+else: the token's user role does not include that endpoint's permission.
+
+To create a new token:
 
 1. Open <https://console.slide.tech> and sign in.
 2. Navigate to **My Settings -> API Tokens**.
-3. Generate a fresh token (or revoke + reissue the old one).
+3. Create a token. You can limit it to specific permissions and choose
+   when it expires. Pick permissions that match the extension's
+   **Tool permissions** mode (see below): read permissions only for
+   `read-only`; add the create / write permissions for the operations you
+   use in `safe`; add the delete permissions as well for `full`.
 4. In Claude Desktop, open **Settings -> Extensions -> Slide Backup**
    and paste the new token.
 5. Restart the extension (toggle it off and on).
 
-The token gives full access to your Slide account; it is stored by
-Claude Desktop and only forwarded to the slide-mcp-server process at
-launch. It is never written into any project file.
+The token is stored by Claude Desktop and only forwarded to the
+slide-mcp-server process at launch. It is never written into any
+project file.
+
+## "The API token ... was not granted the `x:y` permission" (HTTP 403)
+
+The token is valid but was created without the permission that endpoint
+needs (`403 err_insufficient_permissions`). The error names the
+permission, for example `report:read` or `network:write`. Either create a
+token that includes it (steps above), or keep the scoped token if the
+restriction is intended - every other tool keeps working.
+
+A `403` that also lists `err_saas_tenant_restricted` means the token's
+user role cannot access that SaaS tenant's client; no token permission
+fixes it. Use a token created by a user whose role can access that client.
+
+`slide-mcp-server --doctor` probes one read per permission family and
+lists exactly which permissions the token has.
 
 ## "Could not reach api.slide.tech"
 
@@ -34,8 +58,8 @@ You can verify connectivity from the same machine with:
 curl -sSI https://api.slide.tech/v1/account -H "Authorization: Bearer YOUR_TOKEN"
 ```
 
-A `200`, `401`, or `403` confirms reachability. A timeout or
-"connection refused" confirms a network-level block.
+Any HTTP status (`200`, `401`, `403`) confirms reachability. A timeout
+or "connection refused" confirms a network-level block.
 
 ## "Operation 'X' not available in 'read-only' mode"
 
@@ -72,11 +96,27 @@ The hint matched more than one entity. The response includes a
 `candidates` array with each match's id, name, and kind. Pick one and
 re-call the tool with the explicit `*_id` instead of `name_hint`.
 
+## "Rate limited" or "Slide paused this until ..." (HTTP 429)
+
+Each token gets bursts of 50 requests, refilling at 10 per second. The
+server waits and retries that ordinary limit (`err_rate_limit_exceeded`)
+automatically. A few operations have longer limits with their own error
+codes (for example `err_report_send_limit_reached` or
+`err_saas_restore_volume_paused`); those are not retried, and the error
+says when Slide will accept the request again.
+
+## "Payment required" (HTTP 402)
+
+`err_payment_required` means the account has unpaid invoices, so Slide
+has paused changes. Reads keep working. Pay them in Slide Console under
+**Billing -> Invoices**.
+
 ## "Slide API server-side error"
 
-A `5xx` response from api.slide.tech. The MCP server retries once
-transient errors automatically. If you keep hitting these, check
-<https://status.slide.tech> for an active incident.
+A `5xx` response from api.slide.tech. The MCP server retries transient
+errors on read requests once, honouring Slide's `Retry-After`. If you
+keep hitting these, check <https://status.slide.tech> for an active
+incident.
 
 ## "I don't know where to start"
 
@@ -91,6 +131,10 @@ Outside Claude Desktop, run:
 slide-mcp-server --doctor
 ```
 
-This checks: token validity, network reachability, sample reads
-against each major endpoint family, and the version of the binary.
-Exits 0 if everything passes, non-zero on any failure.
+This checks network reachability, then probes one read-only endpoint
+per permission family (accounts, clients, devices, agents, backups,
+snapshots, alerts, users, audit log, restores, VMs, networks,
+hypervisors, reports, billing, SaaS) independently, so a scoped token
+shows exactly which permissions it has. Exits 0 when the token works
+(missing permissions are warnings), non-zero when no token is set, the
+API is unreachable, or the token is rejected.

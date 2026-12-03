@@ -120,6 +120,9 @@ func getRecoveryToolInfo() ToolInfo {
 		"remote_addrs":    map[string]interface{}{"type": "array", "description": "Partner-side public IPs for `create_ipsec` / `update_ipsec`.", "items": map[string]interface{}{"type": "string"}},
 		"remote_networks": map[string]interface{}{"type": "array", "description": "Partner-side networks in CIDR form reachable through the tunnel (`create_ipsec` / `update_ipsec` / `create_wg_peer` / `update_wg_peer`).", "items": map[string]interface{}{"type": "string"}},
 
+		// Secrets are redacted by default (redaction.go)
+		"include_secrets": map[string]interface{}{"type": "boolean", "description": "Return credentials instead of redacting them: VM `vnc_password`, image-export share `password`, WireGuard private keys / `_wireguard_config`, IPsec `psk` (VM, image and network list/get/create/update ops). Set only when the user explicitly needs the secret. `create_wg_peer`, `update_wg_peer`, `create_ipsec` and `update_ipsec` always return their own credential."},
+
 		// WireGuard
 		"wg_peer_id": map[string]interface{}{"type": "string", "description": "WireGuard peer ID. Required for update/delete."},
 		"peer_name":  map[string]interface{}{"type": "string", "description": "WireGuard client name. Required for `create_wg_peer`."},

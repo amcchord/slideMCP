@@ -92,14 +92,25 @@ func registerResources(s *server.MCPServer) {
 		handleResourceAgentRecentSnapshots)
 }
 
+// resourceHandler renders one resource. args carries the per-read context
+// (ctxArgKey) so API-backed resources honour host cancellation and the
+// same per-call deadline as tools; pass it on to any tool handler called.
+type resourceHandler func(args map[string]interface{}, uri string) ([]byte, error)
+
+func (fn resourceHandler) read(ctx context.Context, uri string) ([]byte, error) {
+	args, cancel := withToolCallContext(ctx, nil)
+	defer cancel()
+	return fn(args, uri)
+}
+
 // addStaticResource is a tiny wrapper for non-templated URIs.
-func addStaticResource(s *server.MCPServer, uri, name, desc string, fn func(string) ([]byte, error)) {
+func addStaticResource(s *server.MCPServer, uri, name, desc string, fn resourceHandler) {
 	r := mcp.NewResource(uri, name,
 		mcp.WithResourceDescription(desc),
 		mcp.WithMIMEType("application/json"),
 	)
-	s.AddResource(r, func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-		body, err := fn(req.Params.URI)
+	s.AddResource(r, func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+		body, err := fn.read(ctx, req.Params.URI)
 		if err != nil {
 			return nil, err
 		}
@@ -114,13 +125,13 @@ func addStaticResource(s *server.MCPServer, uri, name, desc string, fn func(stri
 }
 
 // addTemplate is a wrapper for URI-templated resources.
-func addTemplate(s *server.MCPServer, tpl, name, desc string, fn func(string) ([]byte, error)) {
+func addTemplate(s *server.MCPServer, tpl, name, desc string, fn resourceHandler) {
 	rt := mcp.NewResourceTemplate(tpl, name,
 		mcp.WithTemplateDescription(desc),
 		mcp.WithTemplateMIMEType("application/json"),
 	)
-	s.AddResourceTemplate(rt, func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-		body, err := fn(req.Params.URI)
+	s.AddResourceTemplate(rt, func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+		body, err := fn.read(ctx, req.Params.URI)
 		if err != nil {
 			return nil, err
 		}
@@ -134,6 +145,19 @@ func addTemplate(s *server.MCPServer, tpl, name, desc string, fn func(string) ([
 	})
 }
 
+// withArgs returns extra plus the per-read context from ctxArgs, for
+// resource handlers that delegate to tool handlers.
+func withArgs(ctxArgs, extra map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(extra)+1)
+	for k, v := range extra {
+		out[k] = v
+	}
+	if ctx, ok := ctxArgs[ctxArgKey]; ok {
+		out[ctxArgKey] = ctx
+	}
+	return out
+}
+
 // --- Handlers ---------------------------------------------------------
 
 // handleResourceWelcome returns the welcome.md content (also served by
@@ -141,53 +165,53 @@ func addTemplate(s *server.MCPServer, tpl, name, desc string, fn func(string) ([
 // application/json so clients that auto-attach resources don't expect a
 // markdown renderer, but the body is structured as a JSON object with a
 // `markdown` string field for readability.
-func handleResourceWelcome(_ string) ([]byte, error) {
+func handleResourceWelcome(_ map[string]interface{}, _ string) ([]byte, error) {
 	return json.Marshal(map[string]interface{}{
 		"format":   "markdown",
 		"markdown": helpWelcomeMD,
 	})
 }
 
-func handleResourceHelpGlossary(_ string) ([]byte, error) {
+func handleResourceHelpGlossary(_ map[string]interface{}, _ string) ([]byte, error) {
 	return json.Marshal(map[string]interface{}{
 		"format":   "markdown",
 		"markdown": helpGlossaryMD,
 	})
 }
 
-func handleResourceHelpTroubleshoot(_ string) ([]byte, error) {
+func handleResourceHelpTroubleshoot(_ map[string]interface{}, _ string) ([]byte, error) {
 	return json.Marshal(map[string]interface{}{
 		"format":   "markdown",
 		"markdown": helpTroubleshootMD,
 	})
 }
 
-func handleResourceInventory(_ string) ([]byte, error) {
-	body, err := listAllClientsDevicesAndAgents(map[string]interface{}{})
+func handleResourceInventory(ctxArgs map[string]interface{}, _ string) ([]byte, error) {
+	body, err := listAllClientsDevicesAndAgents(ctxArgs)
 	if err != nil {
 		return nil, err
 	}
 	return []byte(body), nil
 }
 
-func handleResourceHealth(_ string) ([]byte, error) {
-	body, err := handleOverviewHealth(map[string]interface{}{})
+func handleResourceHealth(ctxArgs map[string]interface{}, _ string) ([]byte, error) {
+	body, err := handleOverviewHealth(withArgs(ctxArgs, nil))
 	if err != nil {
 		return nil, err
 	}
 	return []byte(body), nil
 }
 
-func handleResourceAlertsOpen(_ string) ([]byte, error) {
-	body, err := handleAlertsTriage(map[string]interface{}{})
+func handleResourceAlertsOpen(ctxArgs map[string]interface{}, _ string) ([]byte, error) {
+	body, err := handleAlertsTriage(withArgs(ctxArgs, nil))
 	if err != nil {
 		return nil, err
 	}
 	return []byte(body), nil
 }
 
-func handleResourceAuditRecent(_ string) ([]byte, error) {
-	body, err := handleAuditRecent(map[string]interface{}{"hours": float64(24)})
+func handleResourceAuditRecent(ctxArgs map[string]interface{}, _ string) ([]byte, error) {
+	body, err := handleAuditRecent(withArgs(ctxArgs, map[string]interface{}{"hours": float64(24)}))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +228,7 @@ var openapiCache = struct {
 
 const openapiCacheTTL = time.Hour
 
-func handleResourceOpenAPI(_ string) ([]byte, error) {
+func handleResourceOpenAPI(_ map[string]interface{}, _ string) ([]byte, error) {
 	openapiCache.Lock()
 	defer openapiCache.Unlock()
 	if openapiCache.body != nil && time.Since(openapiCache.fetched) < openapiCacheTTL {
@@ -246,34 +270,38 @@ func extractIDFromURI(uri, prefix string) (string, error) {
 	if idx := strings.Index(rest, "/"); idx > 0 {
 		rest = rest[:idx]
 	}
+	// Same allowlist as tool arguments: the ID is interpolated into URLs.
+	if err := validateIDValue("id", rest); err != nil {
+		return "", fmt.Errorf("URI %q: %w", uri, err)
+	}
 	return rest, nil
 }
 
-func handleResourceClient(uri string) ([]byte, error) {
+func handleResourceClient(ctxArgs map[string]interface{}, uri string) ([]byte, error) {
 	id, err := extractIDFromURI(uri, "slide://client/")
 	if err != nil {
 		return nil, err
 	}
-	body, err := handleOverviewForClient(map[string]interface{}{"client_id": id})
+	body, err := handleOverviewForClient(withArgs(ctxArgs, map[string]interface{}{"client_id": id}))
 	if err != nil {
 		return nil, err
 	}
 	return []byte(body), nil
 }
 
-func handleResourceDevice(uri string) ([]byte, error) {
+func handleResourceDevice(ctxArgs map[string]interface{}, uri string) ([]byte, error) {
 	id, err := extractIDFromURI(uri, "slide://device/")
 	if err != nil {
 		return nil, err
 	}
-	body, err := handleOverviewForDevice(map[string]interface{}{"device_id": id})
+	body, err := handleOverviewForDevice(withArgs(ctxArgs, map[string]interface{}{"device_id": id}))
 	if err != nil {
 		return nil, err
 	}
 	return []byte(body), nil
 }
 
-func handleResourceAgent(uri string) ([]byte, error) {
+func handleResourceAgent(ctxArgs map[string]interface{}, uri string) ([]byte, error) {
 	id, err := extractIDFromURI(uri, "slide://agent/")
 	if err != nil {
 		return nil, err
@@ -281,7 +309,8 @@ func handleResourceAgent(uri string) ([]byte, error) {
 	// Compose: agent detail + recent snapshots + open alerts. A failed
 	// snapshot or alert read is reported (partial/errors), never rendered
 	// as "no snapshots" / "no alerts".
-	agentData, err := makeAPIRequest("GET", "/v1/agent/"+url.PathEscape(id), nil)
+	ctx := requestContext(ctxArgs)
+	agentData, err := makeAPIRequestContext(ctx, "GET", "/v1/agent/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +320,7 @@ func handleResourceAgent(uri string) ([]byte, error) {
 	}
 	var errs rollupErrors
 	snaps := []Snapshot{}
-	snapshotsData, err := makeAPIRequest("GET", "/v1/snapshot?"+url.Values{
+	snapshotsData, err := makeAPIRequestContext(ctx, "GET", "/v1/snapshot?"+url.Values{
 		"agent_id": {id}, "limit": {"20"}, "sort_by": {"backup_start_time"}, "sort_asc": {"false"},
 	}.Encode(), nil)
 	if err == nil {
@@ -301,7 +330,7 @@ func handleResourceAgent(uri string) ([]byte, error) {
 		}
 	}
 	errs.add("recent_snapshots", "snapshot:read", err)
-	alerts, alertsTruncated, err := fetchPaginatedUpTo[Alert](context.Background(), "/v1/alert?"+url.Values{
+	alerts, alertsTruncated, err := fetchPaginatedUpTo[Alert](ctx, "/v1/alert?"+url.Values{
 		"agent_id": {id}, "resolved": {"false"},
 	}.Encode(), overviewMaxAlerts)
 	errs.add("open_alerts", "alert:read", err)
@@ -320,12 +349,12 @@ func handleResourceAgent(uri string) ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func handleResourceAgentRecentSnapshots(uri string) ([]byte, error) {
+func handleResourceAgentRecentSnapshots(ctxArgs map[string]interface{}, uri string) ([]byte, error) {
 	id, err := extractIDFromURI(uri, "slide://agent/")
 	if err != nil {
 		return nil, err
 	}
-	body, err := handleSnapshotsRecentForAgent(map[string]interface{}{"agent_id": id})
+	body, err := handleSnapshotsRecentForAgent(withArgs(ctxArgs, map[string]interface{}{"agent_id": id}))
 	if err != nil {
 		return nil, err
 	}

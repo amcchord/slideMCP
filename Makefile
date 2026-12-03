@@ -15,8 +15,10 @@ MCPB_FILE   = $(BUILD_DIR)/$(BINARY_NAME).mcpb
 DEVELOPER_ID     ?= ""
 KEYCHAIN_PROFILE ?= ""
 
-# Build flags
-LDFLAGS = -ldflags "-s -w"
+# Build flags. -trimpath keeps the builder's absolute source paths (home
+# directory, worktree layout) out of shipped binaries and makes builds
+# reproducible across machines.
+LDFLAGS = -trimpath -ldflags "-s -w"
 
 # Per-platform binary paths
 BIN_DARWIN_AMD64    = $(BUILD_DIR)/$(BINARY_NAME)-darwin-amd64
@@ -34,7 +36,9 @@ all: build
 # Per-platform builds (file targets so they are only rebuilt when sources change)
 # -----------------------------------------------------------------------------
 
-GO_SOURCES := $(shell find . -name '*.go' -not -path './build/*' -not -path './Installer/*')
+# Prune nested checkouts and build output: linked worktrees live under
+# worktrees/ and must not make this checkout's binaries look stale.
+GO_SOURCES := $(shell find . \( -path ./worktrees -o -path ./build -o -path ./release -o -path ./Installer -o -path ./.git \) -prune -o -name '*.go' -print) go.mod go.sum
 
 $(BIN_DARWIN_AMD64): $(GO_SOURCES)
 	@mkdir -p $(BUILD_DIR)
@@ -71,7 +75,7 @@ $(BIN_WINDOWS_AMD64): $(GO_SOURCES)
 .PHONY: build
 build:
 	@mkdir -p $(BUILD_DIR)
-	go build -o $(BUILD_DIR)/$(BINARY_NAME) .
+	go build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) .
 
 .PHONY: build-universal-darwin
 build-universal-darwin: $(BIN_DARWIN_UNIVERSAL)
@@ -226,7 +230,7 @@ doctor:
 	go vet ./...
 	@echo "--- go build (current platform) ---"
 	@mkdir -p $(BUILD_DIR)
-	go build -o $(BUILD_DIR)/$(BINARY_NAME) .
+	go build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) .
 	@echo "--- code signing readiness (informational; non-fatal) ---"
 	@./scripts/setup-signing.sh --check || echo "(signing not set up; OK for dev iteration)"
 	@echo "doctor: ok"
@@ -244,6 +248,23 @@ test:
 .PHONY: test-short
 test-short:
 	go test -short ./...
+
+# Static analysis + vulnerability scan, pinned to the versions CI runs.
+STATICCHECK_VERSION = v0.8.2
+GOVULNCHECK_VERSION = v1.10.0
+
+.PHONY: lint
+lint:
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+
+.PHONY: vulncheck
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Regenerate permissions_gen.go after refreshing docs/openapi.json.
+.PHONY: generate
+generate:
+	go generate ./...
 
 .PHONY: clean
 clean:
@@ -336,6 +357,8 @@ help:
 	@echo "Dev:"
 	@echo "  setup-dev / doctor     Bootstrap a fresh dev box, sanity check"
 	@echo "  deps / test / clean    Standard targets"
+	@echo "  lint / vulncheck       staticcheck + govulncheck (pinned, same as CI)"
+	@echo "  generate               Regenerate permissions_gen.go from docs/openapi.json"
 	@echo "  run                    Run the server locally (go run .)"
 	@echo ""
 	@echo "Code signing usage:"

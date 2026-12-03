@@ -1218,7 +1218,7 @@ var specContractTable = map[string]map[string]specContractOp{
 		"delete_vm": specRoutes("DELETE /v1/restore/virt/{virt_id}"),
 		// The RDP cache upload is opt-in after fix-security (#4); until
 		// that lands the test transport blocks it.
-		"get_rdp_bookmark": {Routes: []string{"GET /v1/restore/virt/{virt_id}"}, Egress: []string{"www.slide.recipes"}},
+		"get_rdp_bookmark": {Routes: []string{"GET /v1/restore/virt/{virt_id}"}},
 		"list_images":      specRoutes("GET /v1/restore/image"),
 		"get_image":        specRoutes("GET /v1/restore/image/{image_export_id}"),
 		"export_image":     specRoutes("POST /v1/restore/image"),

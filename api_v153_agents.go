@@ -13,6 +13,7 @@ package main
 // Older endpoints stay in api.go / api_v127.go.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,7 +109,6 @@ var (
 	hypervisorSortValues             = []string{"hypervisor_id", "display_name", "last_seen", "created"}
 	hypervisorCapableAgentSortValues = []string{"agent_id", "display_name", "last_seen"}
 	hypervisorVMSortValues           = []string{"vm_id", "display_name", "power_state"}
-	agentListSortValues              = []string{"id", "hostname", "name"}
 )
 
 // -------------------------------------------------------------------------
@@ -118,6 +118,12 @@ var (
 // callSlideJSON issues a request with an optional JSON payload and decodes
 // the response into T.
 func callSlideJSON[T any](method, endpoint string, payload interface{}) (*T, error) {
+	return callSlideJSONContext[T](context.Background(), method, endpoint, payload)
+}
+
+// callSlideJSONContext is callSlideJSON bounded by ctx (normally
+// requestContext(args)).
+func callSlideJSONContext[T any](ctx context.Context, method, endpoint string, payload interface{}) (*T, error) {
 	var body []byte
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -126,7 +132,7 @@ func callSlideJSON[T any](method, endpoint string, payload interface{}) (*T, err
 		}
 		body = b
 	}
-	resp, err := makeAPIRequest(method, endpoint, body)
+	resp, err := makeAPIRequestContext(ctx, method, endpoint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -193,13 +199,6 @@ func listQueryFromArgs(args map[string]interface{}, allowedSort []string, filter
 		}
 	}
 	return q, nil
-}
-
-func agentsEndpointWithQuery(endpoint string, q url.Values) string {
-	if len(q) == 0 {
-		return endpoint
-	}
-	return endpoint + "?" + q.Encode()
 }
 
 // agentUpdatePayload builds the PATCH /v1/agent/{id} body for the generic
@@ -273,7 +272,7 @@ func agentUpdatePayload(args map[string]interface{}) (map[string]interface{}, []
 // -------------------------------------------------------------------------
 
 func listHypervisorsAPI(q url.Values) (*PaginatedResponse[Hypervisor], error) {
-	return callSlideJSON[PaginatedResponse[Hypervisor]]("GET", agentsEndpointWithQuery("/v1/hypervisor", q), nil)
+	return callSlideJSON[PaginatedResponse[Hypervisor]]("GET", withQuery("/v1/hypervisor", q), nil)
 }
 
 func getHypervisorAPI(hypervisorID string) (*Hypervisor, error) {
@@ -295,7 +294,7 @@ func updateHypervisorAPI(hypervisorID string, payload map[string]interface{}) (*
 }
 
 func listHypervisorCapableAgentsAPI(q url.Values) (*PaginatedResponse[HypervisorCapableAgent], error) {
-	return callSlideJSON[PaginatedResponse[HypervisorCapableAgent]]("GET", agentsEndpointWithQuery("/v1/hypervisor/capable-agents", q), nil)
+	return callSlideJSON[PaginatedResponse[HypervisorCapableAgent]]("GET", withQuery("/v1/hypervisor/capable-agents", q), nil)
 }
 
 func listHypervisorVMsAPI(hypervisorID string, q url.Values) (*PaginatedResponse[HypervisorVM], error) {
@@ -303,7 +302,7 @@ func listHypervisorVMsAPI(hypervisorID string, q url.Values) (*PaginatedResponse
 		return nil, fmt.Errorf("hypervisor_id is required")
 	}
 	return callSlideJSON[PaginatedResponse[HypervisorVM]]("GET",
-		agentsEndpointWithQuery("/v1/hypervisor/"+url.PathEscape(hypervisorID)+"/vm", q), nil)
+		withQuery("/v1/hypervisor/"+url.PathEscape(hypervisorID)+"/vm", q), nil)
 }
 
 func getHypervisorVMAPI(hypervisorID, vmID string) (*HypervisorVM, error) {

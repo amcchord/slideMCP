@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 )
 
 // Global configuration instance. Plumbed through tools_*.go via package
@@ -23,7 +24,8 @@ func main() {
 		showVersion      = flag.Bool("version", false, "Show version information and exit")
 		runDoctorFlag    = flag.Bool("doctor", false, "Run self-diagnostic checks (token, network, sample reads) and exit. Idempotent and CI-friendly.")
 		runDebugFlag     = flag.Bool("debug", false, "Dump a full diagnostic bundle (version, runtime, config, env, DNS, TLS, live API probes, recent logs) as JSON and exit. Safe to paste into a support thread; API token is masked.")
-		skipValidation   = flag.Bool("skip-startup-validation", false, "Skip the startup probe of /v1/account. Useful when launching offline.")
+		skipValidation   = flag.Bool("skip-startup-validation", false, "Skip the startup probe of the Slide API. Useful when launching offline.")
+		externalHelpers  = flag.Bool("external-helpers", false, "Opt in to third-party helpers hosted at slide.recipes, which SENDS DATA TO slide.recipes: get_rdp_bookmark uploads the .rdp file (the recovered server's address) for a public 1-hour download link, and VM responses with include_secrets=true add a browser VNC viewer link that carries the VNC password. Off by default (also SLIDE_EXTERNAL_HELPERS=1).")
 
 		// One-shot tool execution flags
 		cliOneShotTool = flag.String("tool", "", "Run a single tool then exit (e.g. --tool slide_overview)")
@@ -58,11 +60,8 @@ func main() {
 		config.BaseURL = envBaseURL
 	}
 
-	if *cliAPIKey != "" {
-		config.APIKey = *cliAPIKey
-	} else {
-		config.APIKey = os.Getenv("SLIDE_API_KEY")
-	}
+	config.APIKey = resolveAPIKey(*cliAPIKey, os.Getenv("SLIDE_API_KEY"))
+	config.ExternalHelpers = *externalHelpers || envFlagEnabled(os.Getenv("SLIDE_EXTERNAL_HELPERS"))
 
 	if err := config.Validate(); err != nil {
 		log.Fatal(err)
@@ -86,6 +85,9 @@ To diagnose without a token: slide-mcp-server --debug`)
 
 	if len(config.DisabledTools) > 0 {
 		log.Printf("Disabled tools: %v", config.DisabledTools)
+	}
+	if config.ExternalHelpers {
+		log.Printf("External helpers enabled: RDP bookmarks are uploaded to slide.recipes and VNC viewer links (with include_secrets=true) point at slide.recipes")
 	}
 
 	if *runDoctorFlag {
@@ -125,4 +127,23 @@ To diagnose without a token: slide-mcp-server --debug`)
 	if err := runStdioServer(); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
+}
+
+// resolveAPIKey applies the documented precedence (--api-key over
+// SLIDE_API_KEY) and trims surrounding whitespace: a token pasted with a
+// trailing newline would otherwise be sent verbatim and rejected with 401.
+func resolveAPIKey(flagValue, envValue string) string {
+	if v := strings.TrimSpace(flagValue); v != "" {
+		return v
+	}
+	return strings.TrimSpace(envValue)
+}
+
+// envFlagEnabled interprets boolean-ish environment values (1/true/yes/on).
+func envFlagEnabled(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

@@ -38,7 +38,7 @@ func handleAgentCreateNAS(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return formatSingle(enrichWithClientName(agent), args, formatCompact)
+	return formatSingle(enrichWithClientNameContext(requestContext(args), agent), args, formatCompact)
 }
 
 func handleAgentResetServices(args map[string]interface{}) (string, error) {
@@ -245,7 +245,7 @@ func handleProtectHypervisorVM(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return formatSingle(enrichWithClientName(agent), args, formatCompact)
+	return formatSingle(enrichWithClientNameContext(requestContext(args), agent), args, formatCompact)
 }
 
 // recovery: image export sharing --------------------------------------------
@@ -266,6 +266,7 @@ func handleRecoveryUpdateImage(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	redactImageExportSecrets(img, args)
 	return formatSingle(img, args, formatCompact)
 }
 

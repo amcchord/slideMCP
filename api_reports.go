@@ -64,8 +64,6 @@ var (
 	reportSortFields  = []string{"id", "name", "client_name", "created"}
 )
 
-const defaultReportTemplateID = "slide_bcdr"
-
 // Token permissions (v1.53 scoped tokens) required by the report endpoints.
 const (
 	permReportRead   = "report:read"
@@ -79,7 +77,8 @@ const (
 // which permission to add when creating a token in Slide Console.
 func withTokenPermissionHint(err error, permission string) error {
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
+	// APIError already names the permission when the spec documents it.
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden && !strings.Contains(err.Error(), "`"+permission+"`") {
 		return fmt.Errorf("%w (this endpoint needs the API token permission `%s`; create a token that includes it in Slide Console)", err, permission)
 	}
 	return err
