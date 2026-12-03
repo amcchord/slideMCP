@@ -173,6 +173,8 @@ run_one_shot "did-you-mean for typo'd op"   "slide_files"    '{"operation":"sear
 
 echo
 echo -e "${BLUE}MCP stdio handshake${NC}"
+# Here-strings, not `echo | grep -q`: the handshake output is >64 KiB, and
+# under pipefail grep -q exiting early SIGPIPEs echo and fails the check.
 TOTAL=$((TOTAL + 1))
 HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
@@ -183,16 +185,16 @@ HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}' \
     | "$SERVER_BINARY" 2>/dev/null || true)
 
-if echo "$HANDSHAKE_OUT" | grep -q 'slide-mcp-server' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_help' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_overview' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_files' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_audit' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://overview/inventory' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.daily-status' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.restore-file'; then
+if grep -q 'slide-mcp-server' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_help' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_overview' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_files' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_audit' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://overview/inventory' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.daily-status' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.restore-file' <<<"$HANDSHAKE_OUT"; then
     echo -e "  initialize/tools/list/resources/list/templates/prompts ${GREEN}PASS${NC}"
     PASSED=$((PASSED + 1))
 else
