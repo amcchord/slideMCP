@@ -1385,7 +1385,7 @@ func deleteAgentPassphrase(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Passphrase deleted successfully", nil
+	return deletedResponse(args, "agent_id", "agent_passphrase_id")
 }
 
 // Backup API functions
@@ -1782,7 +1782,7 @@ func deleteFileRestore(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "File restore deleted successfully", nil
+	return deletedResponse(args, "file_restore_id")
 }
 
 func browseFileRestore(args map[string]interface{}) (string, error) {
@@ -2163,7 +2163,7 @@ func deleteImageExport(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Image export deleted successfully", nil
+	return deletedResponse(args, "image_export_id")
 }
 
 func browseImageExport(args map[string]interface{}) (string, error) {
@@ -2626,7 +2626,7 @@ func deleteVirtualMachine(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Virtual machine deleted successfully", nil
+	return deletedResponse(args, "virt_id")
 }
 
 // storeRDPInCache stores RDP content in the cache service and returns the rdpID
@@ -3308,7 +3308,7 @@ func deleteClient(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Client deleted successfully", nil
+	return deletedResponse(args, "client_id")
 }
 
 // Network API functions
@@ -3666,9 +3666,10 @@ func updateNetwork(args map[string]interface{}) (string, error) {
 
 	payload := make(map[string]interface{})
 
-	// Add optional parameters
-	if bridgeDeviceID, ok := args["bridge_device_id"]; ok {
-		payload["bridge_device_id"] = bridgeDeviceID
+	// The bridged device is fixed at creation (PATCH /v1/network has no
+	// bridge_device_id); refuse rather than silently dropping it.
+	if v, ok := args["bridge_device_id"].(string); ok && v != "" {
+		return "", fmt.Errorf("bridge_device_id cannot be changed on an existing DR network; create a new bridge-lan network with create_network instead")
 	}
 	if clientID, ok := args["client_id"]; ok {
 		payload["client_id"] = clientID
@@ -3820,7 +3821,7 @@ func deleteNetwork(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network deleted successfully", nil
+	return deletedResponse(args, "network_id")
 }
 
 // Network IPsec Connection functions
@@ -3975,7 +3976,7 @@ func deleteNetworkIPSecConn(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network IPsec connection deleted successfully", nil
+	return deletedResponse(args, "network_id", "ipsec_id")
 }
 
 // Network Port Forward functions
@@ -4081,7 +4082,7 @@ func deleteNetworkPortForward(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	return "Network port forward deleted successfully", nil
+	return deletedResponse(args, "network_id", "port_forward_id")
 }
 
 // Network WireGuard Peer functions
@@ -4147,21 +4148,7 @@ func createNetworkWGPeer(args map[string]interface{}) (string, error) {
 		},
 	}
 
-	// Get network details to retrieve server public key
-	networkEndpoint := fmt.Sprintf("/v1/network/%s", networkID)
-	networkData, err := makeAPIRequest("GET", networkEndpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to get network details: %w", err)
-	}
-
-	var network Network
-	if err := json.Unmarshal(networkData, &network); err != nil {
-		return "", fmt.Errorf("failed to parse network response: %w", err)
-	}
-
-	// Generate WireGuard config with actual server public key
-	wireguardConfig := generateWireGuardConfig(result, network.WGPublicKey, network.WGPrefix)
-	enhancedResult["_wireguard_config"] = wireguardConfig
+	attachWireGuardConfig(enhancedResult, result, networkID)
 
 	jsonData, err := json.MarshalIndent(enhancedResult, "", "  ")
 	if err != nil {
@@ -4234,21 +4221,7 @@ func updateNetworkWGPeer(args map[string]interface{}) (string, error) {
 		},
 	}
 
-	// Get network details to retrieve server public key
-	networkEndpoint := fmt.Sprintf("/v1/network/%s", networkID)
-	networkData, err := makeAPIRequest("GET", networkEndpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to get network details: %w", err)
-	}
-
-	var network Network
-	if err := json.Unmarshal(networkData, &network); err != nil {
-		return "", fmt.Errorf("failed to parse network response: %w", err)
-	}
-
-	// Generate WireGuard config with actual server public key
-	wireguardConfig := generateWireGuardConfig(result, network.WGPublicKey, network.WGPrefix)
-	enhancedResult["_wireguard_config"] = wireguardConfig
+	attachWireGuardConfig(enhancedResult, result, networkID)
 
 	jsonData, err := json.MarshalIndent(enhancedResult, "", "  ")
 	if err != nil {
@@ -4256,6 +4229,27 @@ func updateNetworkWGPeer(args map[string]interface{}) (string, error) {
 	}
 
 	return string(jsonData), nil
+}
+
+// attachWireGuardConfig adds a ready-to-use `_wireguard_config` to a WG
+// peer create/update response. It needs the network's server public key, so
+// it re-reads the network; the peer write has already succeeded at that
+// point (and a create's wg_private_key is shown only once), so a failed
+// follow-up read becomes a `warning` on the response instead of an error
+// that would hide the peer and invite a duplicate retry.
+func attachWireGuardConfig(enhancedResult map[string]interface{}, peer NetworkWGPeer, networkID string) {
+	networkData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/network/%s", networkID), nil)
+	var network Network
+	if err == nil {
+		err = json.Unmarshal(networkData, &network)
+	}
+	if err != nil {
+		enhancedResult["warning"] = "The WireGuard peer was saved, but reading the DR network to build _wireguard_config failed (" + err.Error() + "). " +
+			"Do not retry the peer operation. Keep wg_private_key from this response (Slide shows it only once), then call " +
+			"slide_recovery operation=get_network network_id=" + networkID + " for the server's wg_public_key and wg_prefix to assemble the config."
+		return
+	}
+	enhancedResult["_wireguard_config"] = generateWireGuardConfig(peer, network.WGPublicKey, network.WGPrefix)
 }
 
 func deleteNetworkWGPeer(args map[string]interface{}) (string, error) {
@@ -4268,11 +4262,11 @@ func deleteNetworkWGPeer(args map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("wg_peer_id is required")
 	}
 
-	endpoint := fmt.Sprintf("/v1/network/%s/wg_peer/%s", networkID, wgPeerID)
+	endpoint := fmt.Sprintf("/v1/network/%s/wg-peer/%s", networkID, wgPeerID)
 	_, err := makeAPIRequest("DELETE", endpoint, nil)
 	if err != nil {
 		return "", err
 	}
 
-	return "WireGuard peer deleted successfully", nil
+	return deletedResponse(args, "network_id", "wg_peer_id")
 }
