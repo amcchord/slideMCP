@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -98,6 +99,9 @@ func registerResources(s *server.MCPServer) {
 type resourceHandler func(args map[string]interface{}, uri string) ([]byte, error)
 
 func (fn resourceHandler) read(ctx context.Context, uri string) ([]byte, error) {
+	if !slideConnected() && resourceNeedsToken(uri) {
+		return nil, errors.New(notConnectedMessage())
+	}
 	args, cancel := withToolCallContext(ctx, nil)
 	defer cancel()
 	return fn(args, uri)
@@ -166,9 +170,13 @@ func withArgs(ctxArgs, extra map[string]interface{}) map[string]interface{} {
 // markdown renderer, but the body is structured as a JSON object with a
 // `markdown` string field for readability.
 func handleResourceWelcome(_ map[string]interface{}, _ string) ([]byte, error) {
+	md := helpWelcomeMD
+	if !slideConnected() {
+		md = setupNeededMarkdown() + md
+	}
 	return json.Marshal(map[string]interface{}{
 		"format":   "markdown",
-		"markdown": helpWelcomeMD,
+		"markdown": md,
 	})
 }
 

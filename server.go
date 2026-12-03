@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -95,6 +96,9 @@ func serverInstructions() string {
 	case ToolsFull:
 		modeLine += " You can do everything, including deletes and device poweroff/reboot. Ask the user before destructive operations."
 	}
+	if !slideConnected() {
+		modeLine += setupNeededInstructions()
+	}
 
 	return `Slide MCP server v` + Version + `.
 
@@ -177,6 +181,9 @@ func runOneShotTool(name string, args map[string]interface{}) error {
 	handler, ok := toolRegistry[name]
 	if !ok {
 		return fmt.Errorf("unknown tool: %s", name)
+	}
+	if !slideConnected() && name != "slide_help" {
+		return errors.New(notConnectedMessage())
 	}
 	result := createToolResult(handler(args))
 	out, err := json.MarshalIndent(result, "", "  ")

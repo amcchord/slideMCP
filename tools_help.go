@@ -96,6 +96,9 @@ func handleHelpGettingStarted(_ map[string]interface{}) (string, error) {
 		mode = config.ToolsMode
 	}
 	prefix := fmt.Sprintf("slide-mcp-server v%s, permission tier=%s\n\n", Version, mode)
+	if !slideConnected() {
+		prefix += setupNeededMarkdown()
+	}
 	return prefix + helpWelcomeMD, nil
 }
 

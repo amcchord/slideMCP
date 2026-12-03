@@ -999,7 +999,8 @@ func (e *APIError) hint() string {
 		return "Slide rejected the API token: it is invalid, revoked or expired (permission-scoped tokens expire after 90 days by default), " +
 			"or the token's user role does not include the permission this endpoint needs" + needs + ". " +
 			"If other Slide tools work with this token, the role is the cause; otherwise create a new token in Slide Console -> My Settings -> API Tokens " +
-			"and update the Slide Backup extension settings (or --api-key / SLIDE_API_KEY)."
+			"and paste it into Claude Desktop -> Settings -> Extensions -> Slide Backup, or, for Claude Code, Codex, Cursor, VS Code or Windsurf, " +
+			"run `slide-mcp-server setup` again (or update --api-key / SLIDE_API_KEY)."
 	case http.StatusForbidden:
 		switch {
 		case e.HasCode(codeSaasTenantRestricted):
