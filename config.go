@@ -211,6 +211,9 @@ func isReadOperation(toolName, op string) bool {
 		"list_invoices", "get_invoice_pdf", "list_credit_memos", "get_credit_memo_pdf",
 		"list_quotes", "get_quote_pdf", "list_subscriptions",
 		"list_types", "get_type",
+		// slide_agents v1.53.0 hypervisor reads
+		"list_hypervisors", "get_hypervisor", "list_hypervisor_capable_agents",
+		"list_hypervisor_vms", "get_hypervisor_vm",
 		// slide_help operations
 		"getting_started", "examples", "glossary", "troubleshoot",
 		"list_prompts", "list_resources", "what_can_you_do", "debug":

@@ -223,7 +223,7 @@ Steps:
 1. Resolve the agent: if not an a_xxxxxxxxxxxx ID, use slide_overview inventory to match by name/hostname.
 2. Call slide_snapshots recent_for_agent to get recent snapshots; help the operator pick one (newest healthy one is usually right).
 3. Confirm with the operator the device that should host the VM (defaults to the device that created the snapshot).
-4. Call slide_recovery boot_vm snapshot_id=<id> device_id=<id> with sensible defaults (cpu_count=4, memory_in_mb=8192, disk_bus=virtio, network_model=virtio, network_type=network).
+4. Call slide_recovery boot_vm snapshot_id=<id> device_id=<id> with sensible defaults (cpu_count=4, memory_in_mb=8192, disk_bus=virtio, network_model=virtio, network_type=network-nat-shared, purpose=test). For a real outage use purpose=disaster, and add boot_mods=["enable_slide_agent"] if backups should continue from the VM.
 5. Once the VM is created, call slide_recovery get_vm to confirm it's running, then call slide_recovery get_rdp_bookmark to give the operator an RDP URI.
 6. Optionally walk through DR-network setup if the operator needs the VM reachable from outside.
 7. Stop and report the virt_id, VM state, and any access URIs.

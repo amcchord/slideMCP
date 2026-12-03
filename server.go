@@ -75,6 +75,7 @@ func serverInstructions() string {
 USE THIS SERVER WHENEVER THE USER MENTIONS any of: Slide, slide.tech, a Slide box / Slide device / Slide appliance, BCDR, business continuity, disaster recovery (DR), DR runbook, failover, recovery point (RPO/RTO), backup, backups, "backed up", "did backups run", backup failed, backup schedule, pause/resume backups, snapshot, restore point, restore, recover, "recover a file", roll back, yesterday's copy, previous version, version history, recovery VM, "boot a VM from a snapshot", image export (VHD/VHDX/VMDK/QCOW2/RAW), RDP into a recovered server, DR network, VPN to a recovered VM, Slide alert, unresolved alert, triage alerts, "are all my Slide boxes OK", "is everything healthy", "what changed last night", audit log, alert type, a client report / scheduled report, Slide billing / invoice / subscription / license count, an MSP client, a Slide agent on a protected server, a protected system, "find <file> on <person>'s laptop", or "push it back to the server". If you see any of these phrases, reach for a slide-mcp-server tool before asking the user clarifying questions.
 
 ALSO USE IT for Slide SaaS Backup (Microsoft 365 / M365 / Office 365 cloud backup, no Slide box): a Microsoft 365 tenant, an Exchange Online mailbox restore, "recover a deleted email", OneDrive or SharePoint file restore, Microsoft Teams or Entra ID backup, a mailbox's recovery points, a Share Link / download link -> slide_saas.
+Also use it for Hyper-V / hypervisor agentless VM protection and NAS backup of an SMB share (slide_agents).
 
 Glossary (Slide-specific - terms below are always interpreted in the Slide sense, not the generic IT sense):
 - client      = an MSP customer / organisational unit. ID prefix c_xxxxxxxxxxxx.
@@ -83,6 +84,7 @@ Glossary (Slide-specific - terms below are always interpreted in the Slide sense
 - snapshot    = a point-in-time backup (restore point). ID prefix s_xxxxxxxxxxxx.
 - restore     = a session that mounts files from a snapshot so they can be browsed or pushed back.
 - VM          = a recovery VM booted from a snapshot on a Slide device. ID prefix v_xxxxxxxxxxxx.
+- hypervisor  = a connected Hyper-V host whose VMs can be protected agentlessly (slide_agents protect_vm). ID prefix hv_xxxxxxxxxxxx.
 - alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.). Has an API priority (critical..informational) and category.
 - SaaS tenant / resource = a customer's Microsoft 365 org (tnt_) / a mailbox, OneDrive user, SharePoint site, group or Team in it (res_). A SaaS recovery point is a "snapshot" (snp_) in the API.
 - report      = a saved per-client BCDR summary that Slide can email on a schedule. ID prefix rep_xxxxxxxxxxxx.

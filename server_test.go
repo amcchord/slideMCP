@@ -795,6 +795,12 @@ func TestTriggerVocabularyCoverage(t *testing.T) {
 		"subscription",
 		"license",
 		"alert type",
+		// v1.53.0 agentless / NAS protection (slide_agents)
+		"hyper-v",
+		"hypervisor",
+		"agentless",
+		"nas backup",
+		"smb share",
 	}
 
 	missing := []string{}

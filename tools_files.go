@@ -77,6 +77,11 @@ func getFilesToolInfo() ToolInfo {
 			"type":        "string",
 			"description": "Device that owns the snapshot. Required for `create_restore`.",
 		},
+		"passphrase": map[string]interface{}{
+			"type":        "string",
+			"description": "Agent's user-managed passphrase - required for `create_restore` only if the agent uses one. Secret: never repeat it back.",
+			"writeOnly":   true,
+		},
 		"file_restore_id": map[string]interface{}{
 			"type":        "string",
 			"description": "Restore session ID. Required for `get_restore`, `delete_restore`, `browse`, `list_pushes`, `create_push`, `update_push`, `get_push_status`.",
@@ -86,12 +91,23 @@ func getFilesToolInfo() ToolInfo {
 			"description": "Folder path inside the restore to browse, e.g. `/C:/Users`. Required for `browse`.",
 		},
 		"source_file_path": map[string]interface{}{
-			"type":        "string",
-			"description": "Path of the file inside the restore to push back. Required for `create_push`.",
+			"type": "string",
+			"description": "Path of the file as it appears inside the mounted file restore (as returned by `browse`), NOT its path on the protected system. " +
+				"The first component is the source volume id - the drive letter on Windows (`C`) or `root` for a Linux root mount - followed by forward-slash components, " +
+				"e.g. `C/Users/Administrator/Documents/ImportantFile.docx` or `root/home/admin/important.txt`. Required for `create_push`.",
+		},
+		"restore_location": map[string]interface{}{
+			"type": "string",
+			"description": "Where `create_push` lands the file (default `recovery_folder`). `recovery_folder`: inside `destination_folder`, named with the snapshot time. " +
+				"`in_place_append`: in the file's original folder, named with the snapshot time, so nothing is replaced. " +
+				"`in_place_overwrite`: DESTRUCTIVE - permanently replaces the live file at its original path; only allowed in `full` tools mode and only after the user explicitly confirms. " +
+				"Original-folder pushes fail for OS/application folders (e.g. C:\\Windows, C:\\Program Files, /etc, /usr) and the system drive root.",
+			"enum": []string{"recovery_folder", "in_place_append", "in_place_overwrite"},
 		},
 		"destination_folder": map[string]interface{}{
-			"type":        "string",
-			"description": "Destination on the protected system. Must end in `\\SlideRestore` (e.g. `C:\\SlideRestore`). Required for `create_push`.",
+			"type": "string",
+			"description": "SlideRestore folder on the protected system - required for `create_push` when restore_location is `recovery_folder` (the default) and not allowed otherwise. " +
+				"Windows: the root of a drive, e.g. `C:\\SlideRestore`; Linux: an absolute path under a mounted volume ending in `/SlideRestore`, e.g. `/SlideRestore` or `/data/SlideRestore`.",
 		},
 		"file_restore_push_id": map[string]interface{}{
 			"type":        "string",
@@ -115,7 +131,7 @@ func getFilesToolInfo() ToolInfo {
 			"or any file-level recovery from a Slide-protected system. The headline 'I lost a file, can you get it back?' tool. " +
 			"Operations: `search` (find a file across an agent's snapshots), `versions` (list snapshots that contain a path), " +
 			"`list_restores`/`get_restore`/`create_restore`/`delete_restore` (manage restore sessions), `browse` (walk a restore), " +
-			"`list_pushes`/`create_push`/`update_push`/`get_push_status` (push a file back to the protected system). " +
+			"`list_pushes`/`create_push`/`update_push`/`get_push_status` (push a file back to the protected system; `restore_location` picks a SlideRestore folder (default) or the original folder - `in_place_overwrite` is destructive and full-mode only). " +
 			"Identifying the agent: pass `agent_id` OR `name_hint` (e.g. name_hint='bob' resolves Bob's laptop). " +
 			"Example: {operation:'search', name_hint:'bob', search_term:'Q4-budget'} returns every snapshot containing 'Q4-budget' for Bob's laptop. " +
 			"Typical recovery flow: `search` -> pick a path -> `versions` -> pick a snapshot -> `create_restore` -> `browse` -> `create_push`.",
@@ -141,7 +157,16 @@ func getFilesToolInfo() ToolInfo {
 				{"if": ifOp("delete_restore"), "then": req("file_restore_id")},
 				{"if": ifOp("browse"), "then": req("file_restore_id", "browse_path")},
 				{"if": ifOp("list_pushes"), "then": req("file_restore_id")},
-				{"if": ifOp("create_push"), "then": req("file_restore_id", "source_file_path", "destination_folder")},
+				{"if": ifOp("create_push"), "then": req("file_restore_id", "source_file_path")},
+				// destination_folder is required unless restore_location selects
+				// the original folder (the const check passes when it's absent).
+				{"if": map[string]interface{}{
+					"properties": map[string]interface{}{
+						"operation":        map[string]interface{}{"const": "create_push"},
+						"restore_location": map[string]interface{}{"const": "recovery_folder"},
+					},
+					"required": []string{"operation"},
+				}, "then": req("destination_folder")},
 				{"if": ifOp("update_push"), "then": req("file_restore_id", "file_restore_push_id", "state")},
 				{"if": ifOp("get_push_status"), "then": req("file_restore_id", "file_restore_push_id")},
 			},

@@ -43,10 +43,13 @@ var slideIDPattern = regexp.MustCompile(`^[a-z]_[A-Za-z0-9]+$`)
 // reportIDPattern matches report IDs (`rep_` prefix, v1.53.0).
 var reportIDPattern = regexp.MustCompile(`^rep_[a-z0-9]+$`)
 
+// hypervisorIDPattern matches hypervisor IDs (`hv_` prefix, v1.53.0).
+var hypervisorIDPattern = regexp.MustCompile(`^hv_[a-z0-9]{12}$`)
+
 // looksLikeSlideID is a cheap guard so an exact ID short-circuits
 // before we hit any cache or fuzzy logic.
 func looksLikeSlideID(s string) bool {
-	return slideIDPattern.MatchString(s) || saasIDPattern.MatchString(s)
+	return slideIDPattern.MatchString(s) || saasIDPattern.MatchString(s) || hypervisorIDPattern.MatchString(s)
 }
 
 // nameCandidate is one entry in the cache.
@@ -176,6 +179,20 @@ func fetchCandidates(kind string) ([]nameCandidate, error) {
 			}
 		}
 		return out, nil
+	case "hypervisor":
+		body, err := makeAPIRequest("GET", "/v1/hypervisor?limit=50", nil)
+		if err != nil {
+			return nil, err
+		}
+		var p PaginatedResponse[Hypervisor]
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, fmt.Errorf("parse hypervisors: %w", err)
+		}
+		out := make([]nameCandidate, 0, len(p.Data))
+		for _, h := range p.Data {
+			out = append(out, nameCandidate{ID: h.HypervisorID, Name: h.DisplayName, Kind: "hypervisor", Detail: h.State})
+		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("unknown resolution kind: %s", kind)
 }
@@ -239,7 +256,7 @@ func matchByName(candidates []nameCandidate, hint string) []nameCandidate {
 // dispatcher consumes it in HandleToolWithOperations.
 type ResolutionSpec struct {
 	IDKey string // e.g. "agent_id", "device_id", "client_id"
-	Kind  string // "agent" | "device" | "client" | "report"
+	Kind  string // "agent" | "device" | "client" | "report" | "hypervisor" | SaaS kinds
 }
 
 // resolveNameHint is the dispatcher-level helper. Behaviour:
@@ -354,6 +371,8 @@ func nameKindListCall(kind string) string {
 		return fmt.Sprintf("slide_saas operation=list_resources (name matching scans at most %d resources; pass tenant_id to narrow)", saasResolverMaxPages*50)
 	case kind == "report":
 		return "slide_clients operation=list_reports"
+	case kind == "hypervisor":
+		return "slide_agents operation=list_hypervisors"
 	}
 	return "slide_overview operation=inventory"
 }
