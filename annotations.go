@@ -97,6 +97,18 @@ func annotationsForTool(name string) mcp.ToolAnnotation {
 			DestructiveHint: &destructive,
 			OpenWorldHint:   &openWorld,
 		}
+	case "slide_saas":
+		// Mostly reads + reversible writes, but restore_to_cloud writes
+		// backup data into a live Microsoft 365 tenant (in_place_overwrite
+		// replaces live files), so advertise the conservative hint.
+		ro := false
+		destructive := true
+		return mcp.ToolAnnotation{
+			Title:           humanTitle(name),
+			ReadOnlyHint:    &ro,
+			DestructiveHint: &destructive,
+			OpenWorldHint:   &openWorld,
+		}
 	case "slide_backups":
 		// Settings updates + backup-start. Reversible-ish.
 		ro := false
@@ -146,6 +158,8 @@ func humanTitle(name string) string {
 		return "Slide Backups"
 	case "slide_alerts":
 		return "Slide Alerts"
+	case "slide_saas":
+		return "Slide SaaS Backup (Microsoft 365)"
 	case "list_all_clients_devices_and_agents":
 		return "List Clients/Devices/Agents (legacy alias)"
 	}

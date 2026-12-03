@@ -195,6 +195,7 @@ func handleHelpWhatCanYouDo(_ map[string]interface{}) (string, error) {
 		"Triage unresolved alerts in severity order.",
 		"Query the Slide audit log for compliance / 'what changed?' investigations.",
 		"List clients, devices, agents, snapshots, backup runs, users, accounts.",
+		"SaaS Backup (Microsoft 365): list tenants, mailboxes/OneDrive/SharePoint/Teams resources, backup runs and recovery points; browse and search backed-up mail and files.",
 	}
 	safeOnly := []string{
 		"Kick off on-demand backups, create/manage restore sessions, push files back to protected systems.",
@@ -203,10 +204,12 @@ func handleHelpWhatCanYouDo(_ map[string]interface{}) (string, error) {
 		"Update agent backup schedules, retention policies, restore defaults, volume settings, alert configs.",
 		"Update device hostnames / display names / network configuration. Create or modify VLANs.",
 		"Resolve / re-open alerts; update account alert email recipients.",
+		"SaaS Backup (Microsoft 365): start backups and Discovery, pause/resume tenants and resources, create download/Share Links, restore data back into a tenant (recovery_folder / in_place_append / new_library).",
 	}
 	fullOnly := []string{
 		"Delete agents, clients, snapshots, restore sessions, VMs, image exports, DR networks, VLANs, port forwards, IPSec peers, WireGuard peers.",
 		"Remotely power off or reboot a Slide device.",
+		"SaaS Backup cloud restores with restore_location=in_place_overwrite (permanently replaces live Microsoft 365 files).",
 	}
 
 	out := map[string]interface{}{

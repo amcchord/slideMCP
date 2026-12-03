@@ -148,6 +148,8 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 				"Filter to a specific action with slide_audit operation=list audit_action_name=<action> (see slide_audit operation=actions for the valid set).",
 			}
 		}
+	case "slide_saas":
+		return saasNextSteps(op, args)
 	case "slide_help":
 		switch op {
 		case "getting_started":

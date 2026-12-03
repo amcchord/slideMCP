@@ -42,7 +42,7 @@ var slideIDPattern = regexp.MustCompile(`^[a-z]_[A-Za-z0-9]+$`)
 // looksLikeSlideID is a cheap guard so an exact ID short-circuits
 // before we hit any cache or fuzzy logic.
 func looksLikeSlideID(s string) bool {
-	return slideIDPattern.MatchString(s)
+	return slideIDPattern.MatchString(s) || saasIDPattern.MatchString(s)
 }
 
 // nameCandidate is one entry in the cache.
@@ -96,6 +96,10 @@ func resetNameCache() {
 // publish both display_name and hostname; we emit both as candidates so
 // either lookup style works.
 func fetchCandidates(kind string) ([]nameCandidate, error) {
+	if strings.HasPrefix(kind, "saas_") {
+		// SaaS tenants/resources (optionally "@<tenant_id>"-scoped); see api_saas.go.
+		return fetchSaasCandidates(kind)
+	}
 	switch kind {
 	case "agent":
 		body, err := makeAPIRequest("GET", "/v1/agent?limit=50", nil)
@@ -270,10 +274,10 @@ func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp
 		payload := map[string]interface{}{
 			"name_hint_error": "no_match",
 			"name_hint":       hint,
-			"kind":            spec.Kind,
+			"kind":            nameKindLabel(spec.Kind),
 			"suggestion": fmt.Sprintf(
-				"No %s matched %q. Call slide_overview operation=inventory to see the full list, then re-call with the explicit %s.",
-				spec.Kind, hint, spec.IDKey),
+				"No %s matched %q. Call %s to see the full list, then re-call with the explicit %s.",
+				nameKindLabel(spec.Kind), hint, nameKindListCall(spec.Kind), spec.IDKey),
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		return string(b), nil
@@ -299,13 +303,36 @@ func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp
 		payload := map[string]interface{}{
 			"name_hint_error": "ambiguous",
 			"name_hint":       hint,
-			"kind":            spec.Kind,
+			"kind":            nameKindLabel(spec.Kind),
 			"candidates":      shown,
 			"hint": fmt.Sprintf(
 				"%d %ss matched %q (showing up to 10). Ask the user to pick one, then re-call with %s=<id from candidates>.",
-				len(matches), spec.Kind, hint, spec.IDKey),
+				len(matches), nameKindLabel(spec.Kind), hint, spec.IDKey),
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		return string(b), nil
 	}
+}
+
+// nameKindLabel is the user-facing name of a resolution kind. Appliance
+// kinds are unchanged; SaaS kinds drop their "@<tenant_id>" cache scope.
+func nameKindLabel(kind string) string {
+	switch {
+	case kind == saasKindTenant:
+		return "SaaS tenant"
+	case strings.HasPrefix(kind, saasKindResource):
+		return "SaaS resource"
+	}
+	return kind
+}
+
+// nameKindListCall is the tool call that lists every candidate of a kind.
+func nameKindListCall(kind string) string {
+	switch {
+	case kind == saasKindTenant:
+		return "slide_saas operation=list_tenants"
+	case strings.HasPrefix(kind, saasKindResource):
+		return fmt.Sprintf("slide_saas operation=list_resources (name matching scans at most %d resources; pass tenant_id to narrow)", saasResolverMaxPages*50)
+	}
+	return "slide_overview operation=inventory"
 }

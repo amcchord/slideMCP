@@ -44,6 +44,7 @@
     {"name": "slide_snapshots", "description": "Inspect Slide backup snapshots and verification results."},
     {"name": "slide_backups", "description": "Inspect backup status and start backups."},
     {"name": "slide_alerts", "description": "Triage and manage Slide alerts."},
+    {"name": "slide_saas", "description": "Back up, browse, and restore Microsoft 365 mailboxes, OneDrive, SharePoint, and Teams with Slide SaaS Backup."},
     {"name": "list_all_clients_devices_and_agents", "description": "Backward-compatible Slide inventory alias."}
   ],
   "tools_generated": false,

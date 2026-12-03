@@ -41,6 +41,9 @@ var toolRegistry = map[string]ToolHandler{
 	"slide_backups":   handleBackupsTool,
 	"slide_alerts":    handleAlertsTool,
 
+	// Slide SaaS Backup (Microsoft 365) - separate product surface.
+	"slide_saas": handleSaasTool,
+
 	// Backward-compat shim (delegates to slide_overview inventory)
 	"list_all_clients_devices_and_agents": func(args map[string]interface{}) (string, error) {
 		return listAllClientsDevicesAndAgents(args)
@@ -63,6 +66,7 @@ func allToolInfos() []ToolInfo {
 		getSnapshotsToolInfo(),
 		getBackupsToolInfo(),
 		getAlertsToolInfo(),
+		getSaasToolInfo(),
 		{
 			Name: "list_all_clients_devices_and_agents",
 			Description: "Slide MCP - backward-compat alias. " +
