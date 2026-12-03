@@ -4,62 +4,57 @@
 
 This is a community project. Slide's FAQ lists it alongside other community R&D tools; it is not an official, supported Slide product.
 
-It supports the two main local-MCP ecosystems:
+Works with Claude Desktop, Claude Code, OpenAI Codex, Cursor, VS Code, Windsurf, and any other app that runs local (stdio) MCP servers. No runtime dependencies, no admin rights, and your API token is stored only in your AI app's own settings.
 
-- Anthropic: a drag-and-drop Claude Desktop MCP Bundle plus Claude Code registration.
-- OpenAI: Codex desktop, CLI, and IDE registration through their shared MCP configuration.
+## Quick start (about a minute)
 
-The server uses stdio JSON-RPC, has no runtime dependencies, and never writes the Slide API token to this repository.
+**1. Get a Slide API token.** Sign in at [console.slide.tech](https://console.slide.tech/), open **My Settings → API Tokens**, and create one. A token with every permission works for everything; see [Permissions](#safety-and-reliability) to limit it.
 
-## Install
+**2. Install for your app.**
 
-### Claude Desktop: drag and drop
+| You use… | Do this |
+|---|---|
+| **Claude Desktop** (recommended) | Download **[slide-mcp-server.mcpb](https://github.com/amcchord/slideMCP/releases/latest/download/slide-mcp-server.mcpb)**, double-click it (or drag it into **Settings → Extensions**), click **Install**, and paste your token. |
+| **Claude Code, Codex, Cursor, VS Code, Windsurf** on macOS or Linux | Run in Terminal: `curl -fsSL https://raw.githubusercontent.com/amcchord/slideMCP/main/install.sh \| sh` |
+| **…the same apps on Windows** | Run in PowerShell: `irm https://raw.githubusercontent.com/amcchord/slideMCP/main/install.ps1 \| iex` |
 
-1. Download [slide-mcp-server.mcpb](https://github.com/amcchord/slideMCP/releases/latest/download/slide-mcp-server.mcpb).
-2. Drag it into **Claude Desktop → Settings → Extensions**.
-3. Paste a Slide API token from [console.slide.tech](https://console.slide.tech/) under **My Settings → API Tokens**.
+The installer downloads the right build for your computer, verifies its checksum, and starts a short setup that asks for your token (hidden as you type), checks it with Slide, finds the AI apps you have installed, and connects the ones you pick.
 
-The bundle contains macOS universal, Linux amd64/arm64, and Windows amd64 binaries. Its macOS binary is Developer ID signed and notarized by Apple, so a normal online Gatekeeper check runs without a warning.
+**3. Restart your app and ask:** *“Are all my Slide boxes healthy?”*
 
-The stable download URL always points at the newest GitHub release. The retired pre-MCPB installer also keeps working: releases publish its historical `macos-x64`, `macos-arm64`, `linux-x64`, `linux-arm64`, and `windows-x64` asset names.
+### Change, upgrade, or remove
 
-Private, sideloaded Claude Desktop bundles do not currently auto-update themselves. Reinstall the stable `.mcpb` to update while the extension is private. Anthropic enables automatic extension updates for extensions distributed through its official directory; the manifest is prepared for that submission path. See [Anthropic's local extension guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+- **Add another app or change the token:** `slide-mcp-server setup`
+- **Upgrade:** run the same install command again (Claude Desktop: install the newest `.mcpb`).
+- **Check what's wrong:** `slide-mcp-server --doctor` reports which parts of Slide your token can reach.
+- **Uninstall:** `slide-mcp-server setup --remove`, then delete the binary, or let the installer do both: `curl -fsSL https://raw.githubusercontent.com/amcchord/slideMCP/main/install.sh | sh -s -- --uninstall` (Windows: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/amcchord/slideMCP/main/install.ps1))) --uninstall`). Claude Desktop: remove the extension under **Settings → Extensions**.
 
-### OpenAI Codex
+If an app starts the server before a token is set, it still loads: every tool replies with how to connect instead of failing.
 
-From a clone:
+### Setup options
 
-```bash
-make build
-SLIDE_API_KEY=tk_... make install-codex
-codex mcp get slide
-```
-
-Or register any downloaded binary directly:
+`slide-mcp-server setup` also runs unattended, for scripted or fleet installs:
 
 ```bash
-codex mcp add slide --env SLIDE_API_KEY=tk_... -- /absolute/path/to/slide-mcp-server
+SLIDE_API_KEY=tk_... slide-mcp-server setup --yes --hosts cursor,claude-code --tools read-only
+slide-mcp-server setup --dry-run          # show what would change, change nothing
 ```
 
-Codex desktop, CLI, and IDE surfaces share the MCP configuration. Re-running `make install-codex` replaces the existing `slide` registration safely.
+| Option | Meaning |
+|---|---|
+| `--hosts` | `claude-code`, `codex`, `cursor`, `vscode`, `windsurf`, `claude-desktop`, or `all` (default: every app found) |
+| `--tools` | `read-only`, `safe` (default), or `full` |
+| `--yes` | accept defaults without asking |
+| `--dry-run` | print the plan only |
+| `--remove` | unregister Slide from the chosen apps |
 
-### Claude Code
+Setup backs up any config file before editing it. Claude Desktop is never edited directly; setup points you to the `.mcpb` instead.
 
-```bash
-make build
-SLIDE_API_KEY=tk_... make install-claude-code
-claude mcp list
-```
+Installer environment variables: `SLIDE_VERSION=v5.2.0` pins a release, `SLIDE_INSTALL_DIR` changes the install folder (default `~/.local/bin`, or `%LOCALAPPDATA%\Programs\slide-mcp-server` on Windows), `SLIDE_NO_SETUP=1` skips the setup step, and `SLIDE_SETUP_ARGS` passes setup options on Windows. The macOS build is Developer ID signed and notarized by Apple.
 
-Direct registration also works:
+### Manual setup (any MCP app)
 
-```bash
-claude mcp add slide --env SLIDE_API_KEY=tk_... -- /absolute/path/to/slide-mcp-server
-```
-
-### Cursor and other stdio MCP hosts
-
-Download the binary for your platform and configure the equivalent of:
+Download the archive for your platform from the [latest release](https://github.com/amcchord/slideMCP/releases/latest), verify it against `checksums.sha256`, and point your app at the binary:
 
 ```json
 {
@@ -74,6 +69,10 @@ Download the binary for your platform and configure the equivalent of:
   }
 }
 ```
+
+Command-line equivalents: `claude mcp add --scope user slide -e SLIDE_API_KEY=tk_... -- /absolute/path/to/slide-mcp-server` and `codex mcp add slide --env SLIDE_API_KEY=tk_... -- /absolute/path/to/slide-mcp-server`.
+
+Private, sideloaded Claude Desktop extensions do not auto-update; install the newest `.mcpb` to upgrade. Claude enables automatic updates for extensions in its official directory, and the manifest is prepared for that submission path.
 
 ## What to ask
 
@@ -149,7 +148,8 @@ CLI flags override environment variables.
 
 | Flag | Environment | Default |
 |---|---|---|
-| `--api-key` | `SLIDE_API_KEY` | required for normal operation |
+| `setup` (or `--setup`) | — | interactive setup wizard; see [Setup options](#setup-options) |
+| `--api-key` | `SLIDE_API_KEY` | needed for API calls; without it the server starts in setup-needed mode |
 | `--base-url` | `SLIDE_BASE_URL` | `https://api.slide.tech` |
 | `--tools` | `SLIDE_TOOLS` | `safe` |
 | `--disabled-tools` | `SLIDE_DISABLED_TOOLS` | none |
