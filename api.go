@@ -338,6 +338,18 @@ type Alert struct {
 	ResolvedBy  *string `json:"resolved_by,omitempty"`
 	DeviceID    *string `json:"device_id,omitempty"`
 	AgentID     *string `json:"agent_id,omitempty"`
+
+	// v1.53.0 additions. priority/category are the API's own triage
+	// classification (see GET /v1/alert-type for the catalog).
+	Priority          string  `json:"priority,omitempty"`
+	Category          string  `json:"category,omitempty"`
+	ClientID          *string `json:"client_id,omitempty"`
+	HypervisorID      *string `json:"hypervisor_id,omitempty"`
+	TenantID          *string `json:"tenant_id,omitempty"`
+	TenantDisplayName *string `json:"tenant_display_name,omitempty"`
+	DeliveryPaused    *bool   `json:"delivery_paused,omitempty"`
+	OccurrenceCount   *int    `json:"occurrence_count,omitempty"`
+	LastOccurredAt    *string `json:"last_occurred_at,omitempty"`
 }
 
 type BillingAddress struct {
@@ -611,13 +623,25 @@ func makeAPIRequest(method, endpoint string, body []byte) ([]byte, error) {
 }
 
 func makeAPIRequestContext(ctx context.Context, method, endpoint string, body []byte) ([]byte, error) {
+	responseBody, _, err := makeAPIRequestAcceptContext(ctx, method, endpoint, body, jsonAccept)
+	return responseBody, err
+}
+
+// jsonAccept is the Accept header for ordinary JSON endpoints.
+const jsonAccept = "application/json"
+
+// makeAPIRequestAcceptContext is the shared retry loop behind every Slide
+// API call. It also serves non-JSON endpoints (billing PDFs) through the
+// same auth / retry / User-Agent path: pass the desired Accept header and
+// it returns the raw response bytes plus the response Content-Type.
+func makeAPIRequestAcceptContext(ctx context.Context, method, endpoint string, body []byte, accept string) ([]byte, string, error) {
 	const maxRetries = 3
 	retryable := isIdempotentHTTPMethod(method)
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
-		responseBody, statusCode, retryAfter, err := performSingleAPIRequestContext(ctx, method, endpoint, body)
+		responseBody, contentType, statusCode, retryAfter, err := performAPIRequestOnce(ctx, method, endpoint, body, accept)
 		if err == nil {
-			return responseBody, nil
+			return responseBody, contentType, nil
 		}
 
 		switch {
@@ -630,19 +654,19 @@ func makeAPIRequestContext(ctx context.Context, method, endpoint string, body []
 				wait = maxRetryAfter
 			}
 			if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
-				return nil, fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
+				return nil, "", fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
 			}
 			continue
 		case retryable && (statusCode == 0 || statusCode == 502 || statusCode == 503 || statusCode == 504) && attempt < 1:
 			if sleepErr := retrySleep(ctx, 500*time.Millisecond); sleepErr != nil {
-				return nil, fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
+				return nil, "", fmt.Errorf("Slide API %s %s retry canceled: %w", method, endpoint, sleepErr)
 			}
 			continue
 		}
 
-		return nil, err
+		return nil, "", err
 	}
-	return nil, fmt.Errorf("unexpected error in retry logic")
+	return nil, "", fmt.Errorf("unexpected error in retry logic")
 }
 
 func isIdempotentHTTPMethod(method string) bool {
@@ -742,6 +766,13 @@ func performSingleAPIRequest(method, endpoint string, body []byte) ([]byte, int,
 }
 
 func performSingleAPIRequestContext(ctx context.Context, method, endpoint string, body []byte) ([]byte, int, time.Duration, error) {
+	responseBody, _, statusCode, retryAfter, err := performAPIRequestOnce(ctx, method, endpoint, body, jsonAccept)
+	return responseBody, statusCode, retryAfter, err
+}
+
+// performAPIRequestOnce is the single-attempt transport shared by JSON and
+// raw (PDF) requests. Returns (body, contentType, statusCode, retryAfter, err).
+func performAPIRequestOnce(ctx context.Context, method, endpoint string, body []byte, accept string) ([]byte, string, int, time.Duration, error) {
 	url := APIBaseURL + endpoint
 
 	var req *http.Request
@@ -754,32 +785,32 @@ func performSingleAPIRequestContext(ctx context.Context, method, endpoint string
 	}
 
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("failed to create request: %w", err)
+		return nil, "", 0, 0, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", ServerName+"/"+Version)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("request failed: %w", err)
+		return nil, "", 0, 0, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
-		return nil, resp.StatusCode, 0, fmt.Errorf("failed to read response: %w", err)
+		return nil, "", resp.StatusCode, 0, fmt.Errorf("failed to read response: %w", err)
 	}
 	if len(responseBody) > maxAPIResponseBytes {
-		return nil, resp.StatusCode, 0, fmt.Errorf("Slide API %s %s response exceeded %d bytes", method, endpoint, maxAPIResponseBytes)
+		return nil, "", resp.StatusCode, 0, fmt.Errorf("Slide API %s %s response exceeded %d bytes", method, endpoint, maxAPIResponseBytes)
 	}
 
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, resp.StatusCode, retryAfter, &APIError{
+		return nil, "", resp.StatusCode, retryAfter, &APIError{
 			Method:     method,
 			Endpoint:   endpoint,
 			StatusCode: resp.StatusCode,
@@ -787,7 +818,7 @@ func performSingleAPIRequestContext(ctx context.Context, method, endpoint string
 		}
 	}
 
-	return responseBody, resp.StatusCode, retryAfter, nil
+	return responseBody, resp.Header.Get("Content-Type"), resp.StatusCode, retryAfter, nil
 }
 
 // parseRetryAfter accepts either a delta-seconds integer or an HTTP-date and
@@ -2753,6 +2784,9 @@ func listAlerts(args map[string]interface{}) (string, error) {
 			params.Set("agent_id", aid)
 		}
 	}
+	// v1.53.0 filters (client/hypervisor/tenant, alert_type, category,
+	// priority, created_after/before) live in tools_alerts.go.
+	addAlertFilterParams(params, args)
 	if resolved, ok := args["resolved"]; ok {
 		if r, ok := resolved.(bool); ok {
 			params.Set("resolved", strconv.FormatBool(r))

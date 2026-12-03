@@ -198,6 +198,13 @@ func isReadOperation(toolName, op string) bool {
 		"list_images", "get_image", "browse_image",
 		"list_deleted",
 		"triage",
+		// v1.53.0: client reports (slide_clients), billing (slide_admin;
+		// *_pdf saves a local file but never mutates Slide state), and the
+		// alert type catalog (slide_alerts)
+		"list_reports", "get_report", "get_report_schedule",
+		"list_invoices", "get_invoice_pdf", "list_credit_memos", "get_credit_memo_pdf",
+		"list_quotes", "get_quote_pdf", "list_subscriptions",
+		"list_types", "get_type",
 		// slide_help operations
 		"getting_started", "examples", "glossary", "troubleshoot",
 		"list_prompts", "list_resources", "what_can_you_do", "debug":
@@ -220,7 +227,8 @@ func isDestructiveOperation(toolName, op string) bool {
 			return true
 		}
 	case "slide_clients":
-		if op == "delete" {
+		switch op {
+		case "delete", "delete_report", "delete_report_schedule":
 			return true
 		}
 	case "slide_recovery":

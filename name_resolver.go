@@ -1,6 +1,7 @@
 package main
 
-// Server-side fuzzy name resolution for agent_id / device_id / client_id.
+// Server-side fuzzy name resolution for agent_id / device_id / client_id
+// (and report_id, v1.53.0).
 //
 // Slide IDs are opaque (`a_xxxxxxxxxxxx`, `d_...`, `c_...`); operators
 // never know them. v5 lets every tool accept `name_hint` as an
@@ -38,6 +39,9 @@ const nameResolverTTL = 15 * time.Minute
 // well-known prefixes for the kinds we resolve; anything else is treated
 // as a candidate name_hint instead of an ID.
 var slideIDPattern = regexp.MustCompile(`^[a-z]_[A-Za-z0-9]+$`)
+
+// reportIDPattern matches report IDs (`rep_` prefix, v1.53.0).
+var reportIDPattern = regexp.MustCompile(`^rep_[a-z0-9]+$`)
 
 // looksLikeSlideID is a cheap guard so an exact ID short-circuits
 // before we hit any cache or fuzzy logic.
@@ -153,6 +157,21 @@ func fetchCandidates(kind string) ([]nameCandidate, error) {
 			out = append(out, nameCandidate{ID: c.ClientID, Name: c.Name, Kind: "client"})
 		}
 		return out, nil
+	case "report":
+		// Accounts can hold up to 500 reports, so walk every page. Each
+		// report matches by its own name or by its client's name.
+		reports, err := fetchAllPaginated[Report]("/v1/report?sort_by=name")
+		if err != nil {
+			return nil, err
+		}
+		out := make([]nameCandidate, 0, len(reports)*2)
+		for _, r := range reports {
+			out = append(out, nameCandidate{ID: r.ReportID, Name: r.Name, Kind: "report", Detail: "client: " + r.ClientName})
+			if r.ClientName != "" && !strings.EqualFold(r.ClientName, r.Name) {
+				out = append(out, nameCandidate{ID: r.ReportID, Name: r.ClientName, Kind: "report", Detail: "report: " + r.Name})
+			}
+		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("unknown resolution kind: %s", kind)
 }
@@ -216,7 +235,7 @@ func matchByName(candidates []nameCandidate, hint string) []nameCandidate {
 // dispatcher consumes it in HandleToolWithOperations.
 type ResolutionSpec struct {
 	IDKey string // e.g. "agent_id", "device_id", "client_id"
-	Kind  string // "agent" | "device" | "client"
+	Kind  string // "agent" | "device" | "client" | "report"
 }
 
 // resolveNameHint is the dispatcher-level helper. Behaviour:
@@ -225,10 +244,10 @@ type ResolutionSpec struct {
 //     (no resolution attempted - the existing requireString-in-handler
 //     path will use that value).
 //   - Else if args["name_hint"] is a non-empty string, fuzzy-match and:
-//     * 0 matches  -> hintResp is a JSON payload describing the miss.
-//     * 1 match    -> args[idKey] gets the resolved ID written into it,
-//                     return ("", "", nil) so the handler proceeds.
-//     * 2+ matches -> hintResp is a JSON payload describing the candidates.
+//   - 0 matches  -> hintResp is a JSON payload describing the miss.
+//   - 1 match    -> args[idKey] gets the resolved ID written into it,
+//     return ("", "", nil) so the handler proceeds.
+//   - 2+ matches -> hintResp is a JSON payload describing the candidates.
 //   - Else: return ("", "", nil) - the handler's own missing-id error
 //     fires when it does its requireString check.
 func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp string, err error) {
@@ -243,7 +262,7 @@ func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp
 
 	// If someone passes a literal Slide ID through name_hint (e.g. they
 	// copy/paste from the inventory output), accept it.
-	if looksLikeSlideID(hint) {
+	if looksLikeSlideID(hint) || (spec.Kind == "report" && reportIDPattern.MatchString(hint)) {
 		args[spec.IDKey] = hint
 		return "", nil
 	}
@@ -267,13 +286,17 @@ func resolveNameHint(args map[string]interface{}, spec ResolutionSpec) (hintResp
 
 	switch len(matches) {
 	case 0:
+		listCall := "slide_overview operation=inventory"
+		if spec.Kind == "report" {
+			listCall = "slide_clients operation=list_reports"
+		}
 		payload := map[string]interface{}{
 			"name_hint_error": "no_match",
 			"name_hint":       hint,
 			"kind":            spec.Kind,
 			"suggestion": fmt.Sprintf(
-				"No %s matched %q. Call slide_overview operation=inventory to see the full list, then re-call with the explicit %s.",
-				spec.Kind, hint, spec.IDKey),
+				"No %s matched %q. Call %s to see the full list, then re-call with the explicit %s.",
+				spec.Kind, hint, listCall, spec.IDKey),
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		return string(b), nil

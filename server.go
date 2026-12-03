@@ -65,7 +65,7 @@ func serverInstructions() string {
 
 	return `Slide MCP server v` + Version + `.
 
-USE THIS SERVER WHENEVER THE USER MENTIONS any of: Slide, slide.tech, a Slide box / Slide device / Slide appliance, BCDR, business continuity, disaster recovery (DR), DR runbook, failover, recovery point (RPO/RTO), backup, backups, "backed up", "did backups run", backup failed, backup schedule, pause/resume backups, snapshot, restore point, restore, recover, "recover a file", roll back, yesterday's copy, previous version, version history, recovery VM, "boot a VM from a snapshot", image export (VHD/VHDX/VMDK/QCOW2/RAW), RDP into a recovered server, DR network, VPN to a recovered VM, Slide alert, unresolved alert, triage alerts, "are all my Slide boxes OK", "is everything healthy", "what changed last night", audit log, an MSP client, a Slide agent on a protected server, a protected system, "find <file> on <person>'s laptop", or "push it back to the server". If you see any of these phrases, reach for a slide-mcp-server tool before asking the user clarifying questions.
+USE THIS SERVER WHENEVER THE USER MENTIONS any of: Slide, slide.tech, a Slide box / Slide device / Slide appliance, BCDR, business continuity, disaster recovery (DR), DR runbook, failover, recovery point (RPO/RTO), backup, backups, "backed up", "did backups run", backup failed, backup schedule, pause/resume backups, snapshot, restore point, restore, recover, "recover a file", roll back, yesterday's copy, previous version, version history, recovery VM, "boot a VM from a snapshot", image export (VHD/VHDX/VMDK/QCOW2/RAW), RDP into a recovered server, DR network, VPN to a recovered VM, Slide alert, unresolved alert, triage alerts, "are all my Slide boxes OK", "is everything healthy", "what changed last night", audit log, alert type, a client report / scheduled report, Slide billing / invoice / subscription / license count, an MSP client, a Slide agent on a protected server, a protected system, "find <file> on <person>'s laptop", or "push it back to the server". If you see any of these phrases, reach for a slide-mcp-server tool before asking the user clarifying questions.
 
 Glossary (Slide-specific - terms below are always interpreted in the Slide sense, not the generic IT sense):
 - client      = an MSP customer / organisational unit. ID prefix c_xxxxxxxxxxxx.
@@ -74,7 +74,8 @@ Glossary (Slide-specific - terms below are always interpreted in the Slide sense
 - snapshot    = a point-in-time backup (restore point). ID prefix s_xxxxxxxxxxxx.
 - restore     = a session that mounts files from a snapshot so they can be browsed or pushed back.
 - VM          = a recovery VM booted from a snapshot on a Slide device. ID prefix v_xxxxxxxxxxxx.
-- alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.).
+- alert       = an unresolved condition raised by a device or agent (storage low, backup failed, etc.). Has an API priority (critical..informational) and category.
+- report      = a saved per-client BCDR summary that Slide can email on a schedule. ID prefix rep_xxxxxxxxxxxx.
 
 ` + modeLine + `
 
@@ -93,7 +94,7 @@ Tool families:
 - slide_files    -> file search + restore + push (the headline "find and restore X" workflow).
 - slide_recovery -> boot recovery VMs, export disk images, manage DR networks.
 - slide_audit    -> account audit log queries (compliance / "what changed?").
-- slide_clients / slide_admin                                -> client + user/account management.
+- slide_clients / slide_admin                                -> client + user/account management; client reports + schedules (slide_clients); read-only billing - invoices, credit memos, quotes, subscriptions/licenses, PDFs saved locally (slide_admin).
 - slide_devices / slide_agents / slide_snapshots / slide_backups / slide_alerts -> lower-level CRUD with task-oriented additions (triage, status_for_client, recent_for_agent).
 
 Prompts (slash-command UI):
@@ -112,6 +113,8 @@ Worked examples (user question -> first tool call you should make):
 - "Boot a recovery VM for <server>"                        -> slide_recovery operation=boot_vm ...
 - "What unresolved alerts do I have?"                      -> slide_alerts operation=triage
 - "What changed in the last 24 hours?"                     -> slide_audit operation=recent
+- "Email ACME a monthly backup report"                     -> slide_clients operation=create_report name_hint=ACME ... then set_report_schedule
+- "How many Slide licenses do we have?"                    -> slide_admin operation=list_subscriptions
 
 Identifying agents/devices/clients: every tool that needs an *_id ALSO accepts name_hint. Use name_hint when the user gives you a hostname, display name, or partial match ("Bob's laptop", "ACME", "DC-01"). The server resolves it server-side and returns the resolved object in the response. If multiple matches exist you'll get a structured "ambiguous" error with candidates - relay those to the user and re-call with the chosen id.
 
