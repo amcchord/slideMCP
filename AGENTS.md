@@ -64,12 +64,12 @@ SIGNING.md section 3.6. Do not "fix" it.
 
 ### 3. Tool architecture: task-oriented meta-tools, not one-tool-per-endpoint
 
-The server exposes 11 task-oriented meta-tools + 1 discovery tool
+The server exposes 12 task-oriented meta-tools + 1 discovery tool
 (`slide_help`) designed around real MSP workflows (not raw API
 endpoints). Each takes an `operation` parameter that selects the
 action.
 
-The v5.0.0 surface:
+The surface (v5.0.0, extended for Slide API v1.53.0):
 
 - **`slide_help`** (v5) - discovery, onboarding, glossary,
  troubleshooting. Read-only, always available, never blocked by tools
@@ -80,16 +80,26 @@ The v5.0.0 surface:
 - **`slide_files`** - file search + restore + push (the headline v4 capability)
 - **`slide_recovery`** - boot VMs, export images, manage DR networks
 - **`slide_audit`** - account audit log queries
-- **`slide_clients`** / **`slide_admin`** - client + user/account management
+- **`slide_saas`** - Slide SaaS Backup (Microsoft 365): tenants,
+ resources, applications, backups, discovery, recovery-point browse +
+ search, download links, cloud restores. The one product-family tool:
+ SaaS is a separate product with its own lifecycle.
+- **`slide_clients`** - clients + per-client scheduled reports
+- **`slide_admin`** - users, account settings, read-only billing
+ (invoices / credit memos / quotes as local PDFs, subscriptions)
 - **`slide_devices`** / **`slide_agents`** / **`slide_snapshots`** /
  **`slide_backups`** / **`slide_alerts`** - lower-level CRUD with v4
- task-oriented additions (`triage`, `status_for_client`, `recent_for_agent`)
+ task-oriented additions (`triage`, `status_for_client`, `recent_for_agent`).
+ `slide_agents` also owns Hyper-V hypervisors (agentless `protect_vm`),
+ NAS agents (`create_nas`), and `reset_services`; `slide_alerts` owns
+ the alert-type catalog.
 
 Plus `list_all_clients_devices_and_agents` as a backward-compat shim.
 
 Do not add new top-level tools when you can add a new operation to an
-existing meta-tool. `slide_help` is the one deliberate exception
-(discovery is a different shape than the MSP-workflow surface). See
+existing meta-tool. `slide_help` (discovery is a different shape than
+the MSP-workflow surface) and `slide_saas` (a separate product) are the
+deliberate exceptions. See
 [registry.go](registry.go) and the `tools_*.go` files for the
 pattern. Conditional `allOf` / `if` / `then` / `required` blocks in
 each tool's schema enforce per-operation parameter requirements.
@@ -135,9 +145,14 @@ When you add a new operation that takes a `*_id`, also:
    for that op.
 
 Matching is deterministic: exact (case-insens) > prefix > substring,
-stop at the first non-empty tier, cache TTL 15 minutes. Ambiguous and
-zero-match cases return structured JSON payloads (NOT errors) so the
-LLM can paraphrase candidates back to the user.
+stop at the first non-empty tier, over the FULL paginated candidate
+set, cache TTL 15 minutes. For any operation that is not a read
+(`isReadOperation`), only an exact match resolves; prefix/substring
+matches return candidates for confirmation instead of acting.
+Ambiguous and zero-match cases return structured JSON payloads (NOT
+errors) so the LLM can paraphrase candidates back to the user. IDs
+are validated against the spec's ID patterns before they are placed
+in any URL - never build URLs from unvalidated input.
 
 ### 3c. next_steps and _resolved response affordances
 
@@ -188,12 +203,20 @@ allOf/if/then conditional schemas survive.
 
 ### 5. Slide API version
 
-We track Slide API v1.27.0 (refresh
+We track Slide API v1.53.0 (refresh
 [`docs/openapi.json`](docs/openapi.json) from
-`https://api.slide.tech/openapi.json` when bumping). New API surfaces
-should be added under existing meta-tools as new operations; new
-client wrappers go in [`api_v127.go`](api_v127.go) (or
-[`api.go`](api.go) for older endpoints).
+`https://api.slide.tech/openapi.json` when bumping, then run
+`go test ./...` - the spec contract test flags every method/path/
+query/enum that drifted). New API surfaces should be added under
+existing meta-tools as new operations; client wrappers live in
+per-family files (`api_saas.go`, `api_reports.go`, `api_billing.go`,
+`api_v153_agents.go`, `api_v127.go`) or [`api.go`](api.go) for the
+oldest endpoints.
+
+Tokens can be permission-scoped and expire (90 days by default). Each
+endpoint's spec description names its `Required permission`; a 403
+`err_insufficient_permissions` should name that permission back to the
+user, and diagnostics must never treat one 403 as "token rejected".
 
 ### 6. The `--api-key` flag, `$SLIDE_API_KEY` env, and `.mcpb`'s `user_config.api_key` all exist
 
@@ -219,7 +242,16 @@ Legacy aliases `reporting`/`restores`/`full-safe` are silently mapped
 to the new names so existing CLI flags / Claude Desktop user configs
 keep working. Every new tool operation must be classified in
 `isReadOperation` / `isDestructiveOperation`. New destructive ops
-(delete-style, poweroff, reboot) default to `full` only.
+(delete-style, poweroff, reboot) default to `full` only. Options that
+irreversibly overwrite live data (`in_place_overwrite` on file pushes
+and SaaS cloud restores) are also `full`-only even when the operation
+itself is `safe`. Operations that create billable resources or contact
+customers (`protect_vm`, `create_nas`, `send_report`) stay `safe` but
+their descriptions must tell the LLM to confirm with the user.
+
+Never send data to a host other than the configured Slide API base URL
+unless the user opted in (`--external-helpers`). Never write to stdout
+from handler code - stdout is the stdio JSON-RPC stream.
 
 ### 8. Tests + smoke
 
@@ -246,7 +278,8 @@ failing).
 | [`hints.go`](hints.go) | v5 `next_steps` + `_resolved` response affordances |
 | [`doctor.go`](doctor.go) | v5 startup validation + `--doctor` self-diagnostic |
 | [`docs/help/*.md`](docs/help/) | v5 markdown content for slide_help + slide:// resources |
-| [`api.go`](api.go), [`api_v127.go`](api_v127.go) | HTTP client wrappers for the Slide API |
+| [`api.go`](api.go), `api_*.go` | HTTP client wrappers for the Slide API (per API family) |
+| `spec_contract_test.go` | Every operation's requests/enums checked against `docs/openapi.json` |
 | [`config.go`](config.go) | Server config + permission tier logic |
 | [`server_test.go`](server_test.go) | In-process tests via SDK's `HandleMessage` |
 | [`smoke_test.sh`](smoke_test.sh) | Live-API smoke covering tools + handshake |
@@ -264,10 +297,12 @@ failing).
 ## Common tasks - don't reinvent
 
 - **"How do I add a Slide API endpoint that's new in v1.28?"**
-  Add a struct + client method to `api_v127.go`, add an operation +
-  handler to the relevant `tools_*.go` file, classify in `config.go`,
-  add an entry to the operation enum + `allOf` conditional schema,
-  add a smoke test line, add a CHANGELOG entry.
+  Refresh `docs/openapi.json`, add a struct + client method to the
+  matching `api_*.go` file, add an operation + handler to the relevant
+  `tools_*.go` file, classify in `config.go`, add an entry to the
+  operation enum + `allOf` conditional schema, add the operation to
+  the spec contract test table, add a smoke test line, add a CHANGELOG
+  entry.
 - **"How do I cut a release?"**
   `./scripts/release-all-in-one.sh vX.Y.Z` (needs Apple credentials;
   see SIGNING.md). It signs, notarizes, packs the `.mcpb`, generates

@@ -546,35 +546,104 @@ func joinNetworks(networks []string, defaultNetwork string) string {
 	return result
 }
 
-// Client cache helper functions
-func refreshClientCache() error {
-	clientCache.Lock()
-	defer clientCache.Unlock()
+// Client cache helper functions.
+//
+// clientCache (declared at the top of this file) holds every client the
+// token can see, refreshed at most every clientCacheExpiry. Refreshes walk
+// every page (limit 50, the API maximum), never hold clientCache's lock
+// across HTTP, and are single-flight. A failed refresh is remembered for
+// clientCacheFailureBackoff so enriching a 25-device list costs one failing
+// /v1/client request, not 25.
 
-	// Check if cache is still fresh
-	if time.Since(clientCache.lastUpdate) < clientCacheExpiry {
+const (
+	clientCacheFailureBackoff = 60 * time.Second
+	clientCacheMaxClients     = maxPaginatedEntities
+)
+
+var (
+	// clientCacheRefreshMu serialises refreshes (single-flight). It is held
+	// across the HTTP fetch; clientCache's RWMutex never is.
+	clientCacheRefreshMu sync.Mutex
+	// clientCacheFailure records the last failed refresh (guarded by
+	// clientCache's RWMutex).
+	clientCacheFailure struct {
+		at  time.Time
+		err error
+	}
+)
+
+// clientCacheState reports, under the read lock, whether the cache is fresh
+// and whether a recent failure is still inside its backoff window.
+func clientCacheState() (fresh, hasData bool, backoffErr error) {
+	clientCache.RLock()
+	defer clientCache.RUnlock()
+	fresh = !clientCache.lastUpdate.IsZero() && time.Since(clientCache.lastUpdate) < clientCacheExpiry
+	hasData = !clientCache.lastUpdate.IsZero()
+	if !clientCacheFailure.at.IsZero() && time.Since(clientCacheFailure.at) < clientCacheFailureBackoff {
+		backoffErr = clientCacheFailure.err
+	}
+	return fresh, hasData, backoffErr
+}
+
+func refreshClientCache() error {
+	fresh, hasData, backoffErr := clientCacheState()
+	if fresh {
 		return nil
 	}
+	if backoffErr != nil {
+		return backoffErr
+	}
 
-	// Fetch all clients from API
-	data, err := makeAPIRequest("GET", "/v1/client?limit=200", nil)
+	if !clientCacheRefreshMu.TryLock() {
+		if hasData {
+			// Another goroutine is refreshing; stale names beat waiting.
+			return nil
+		}
+		clientCacheRefreshMu.Lock()
+	}
+	defer clientCacheRefreshMu.Unlock()
+
+	// Re-check: the refresh we waited on may have filled or failed it.
+	fresh, _, backoffErr = clientCacheState()
+	if fresh {
+		return nil
+	}
+	if backoffErr != nil {
+		return backoffErr
+	}
+
+	clients, _, err := fetchPaginatedUpTo[Client](context.Background(), "/v1/client", clientCacheMaxClients)
 	if err != nil {
-		return fmt.Errorf("failed to fetch clients for cache: %w", err)
+		err = fmt.Errorf("failed to fetch clients for cache: %w", err)
+		clientCache.Lock()
+		clientCacheFailure.at = time.Now()
+		clientCacheFailure.err = err
+		clientCache.Unlock()
+		return err
 	}
 
-	var result PaginatedResponse[Client]
-	if err := json.Unmarshal(data, &result); err != nil {
-		return fmt.Errorf("failed to parse clients response: %w", err)
+	byID := make(map[string]Client, len(clients))
+	for _, client := range clients {
+		byID[client.ClientID] = client
 	}
-
-	// Update cache
-	clientCache.clients = make(map[string]Client)
-	for _, client := range result.Data {
-		clientCache.clients[client.ClientID] = client
-	}
+	clientCache.Lock()
+	clientCache.clients = byID
 	clientCache.lastUpdate = time.Now()
-
+	clientCacheFailure.at = time.Time{}
+	clientCacheFailure.err = nil
+	clientCache.Unlock()
 	return nil
+}
+
+// resetClientCache clears the client-name cache and its failure backoff
+// (used by tests to isolate scenarios).
+func resetClientCache() {
+	clientCache.Lock()
+	defer clientCache.Unlock()
+	clientCache.clients = make(map[string]Client)
+	clientCache.lastUpdate = time.Time{}
+	clientCacheFailure.at = time.Time{}
+	clientCacheFailure.err = nil
 }
 
 func getClientName(clientID string) string {
@@ -582,19 +651,15 @@ func getClientName(clientID string) string {
 		return ""
 	}
 
-	// Try to refresh cache if needed
-	if err := refreshClientCache(); err != nil {
-		// If cache refresh fails, return empty string to avoid breaking the response
-		return ""
-	}
+	// Refresh if needed. On failure keep serving whatever names we have
+	// (possibly stale) rather than breaking the response.
+	_ = refreshClientCache()
 
 	clientCache.RLock()
 	defer clientCache.RUnlock()
-
 	if client, exists := clientCache.clients[clientID]; exists {
 		return client.Name
 	}
-
 	return ""
 }
 
@@ -607,10 +672,14 @@ func enrichWithClientName(data interface{}) interface{} {
 			enriched[key] = enrichWithClientName(value)
 		}
 
-		// Add client_name if client_id exists
+		// Add client_name if client_id exists, without clobbering a name
+		// the API already returned when the cache can't supply one.
 		if clientID, exists := enriched["client_id"]; exists {
 			if clientIDStr, ok := clientID.(string); ok && clientIDStr != "" {
-				enriched["client_name"] = getClientName(clientIDStr)
+				name := getClientName(clientIDStr)
+				if existing, has := enriched["client_name"].(string); !has || existing == "" || name != "" {
+					enriched["client_name"] = name
+				}
 			}
 		}
 
