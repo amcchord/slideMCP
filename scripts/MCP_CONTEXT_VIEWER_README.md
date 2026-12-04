@@ -29,7 +29,7 @@ If you don't specify the path, the script will automatically search in common lo
 - Parent directory (`../slide-mcp-server`)
 - `/usr/local/bin/slide-mcp-server`
 - `$HOME/.local/bin/slide-mcp-server`
-- Recent release directory (`./release/v2.4.0/slide-mcp-server-*`)
+- Local build output (`./build/slide-mcp-server`, from `make build`)
 
 ### Examples
 

@@ -69,7 +69,35 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 		case "for_device":
 			return []string{
 				"Call slide_backups operation=status_for_device device_id=" + get("device_id") + " for per-agent backup status on this device.",
-				"slide_snapshots operation=list device_id=" + get("device_id") + " for recent snapshots.",
+				"For restore points, call slide_snapshots operation=recent_for_agent agent_id=<an agent on this device>.",
+			}
+		}
+	case "slide_agents":
+		switch op {
+		case "list_hypervisor_capable_agents":
+			return []string{
+				"Connect one with slide_agents operation=connect_hypervisor agent_id=<agent_id from the list> display_name=<name>.",
+			}
+		case "connect_hypervisor":
+			return []string{
+				"Call slide_agents operation=list_hypervisor_vms hypervisor_id=<hypervisor_id from response> to see discovered VMs (inventory can take a few minutes).",
+			}
+		case "list_hypervisors", "get_hypervisor":
+			return []string{
+				"Call slide_agents operation=list_hypervisor_vms hypervisor_id=<id> to see its VMs and which are protected.",
+			}
+		case "list_hypervisor_vms", "get_hypervisor_vm":
+			return []string{
+				"To back up an unprotected VM, confirm with the user (it creates a billable agent), then call slide_agents operation=protect_vm hypervisor_id=" + get("hypervisor_id") + " vm_id=<vm_id>.",
+			}
+		case "protect_vm", "create_nas":
+			return []string{
+				"Call slide_agents operation=get agent_id=<agent_id from response> to review the new agent's schedule and retention.",
+				"Start the first backup with slide_backups operation=start agent_id=<agent_id>.",
+			}
+		case "reset_services":
+			return []string{
+				"Call slide_agents operation=list_services agent_id=" + get("agent_id") + " to review the default service verification settings.",
 			}
 		}
 	case "slide_files":
@@ -121,6 +149,36 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 				"For each critical alert, call slide_overview operation=for_device device_id=<the device> for context.",
 				"Mark an alert resolved with slide_alerts operation=update alert_id=<id> resolved=true (requires safe or full mode).",
 			}
+		case "list_types", "get_type":
+			return []string{
+				"To pause or resume one alert type on a protected system, call slide_agents operation=update_alert_config agent_id=<id> alert_type=<type> pause_for_minutes=<n> (or resume=true). always_on types cannot be paused.",
+			}
+		}
+	case "slide_clients":
+		switch op {
+		case "create_report":
+			return []string{
+				"The new report has no schedule. Add one with slide_clients operation=set_report_schedule report_id=<from response> frequency=monthly day_of_month=1 send_time=09:00 time_zone=<IANA zone> recipients=[...] enabled=true.",
+			}
+		case "set_report_schedule", "update_report_schedule":
+			return []string{
+				"schedule.next_send shows when it goes out. Only if the user explicitly asks to send it now: slide_clients operation=send_report report_id=" + get("report_id") + " (emails every recipient).",
+			}
+		}
+	case "slide_admin":
+		switch op {
+		case "list_invoices":
+			return []string{
+				"Save an invoice PDF locally with slide_admin operation=get_invoice_pdf invoice_id=<id>.",
+			}
+		case "list_credit_memos":
+			return []string{
+				"Save a credit memo PDF locally with slide_admin operation=get_credit_memo_pdf credit_memo_id=<id>.",
+			}
+		case "list_quotes":
+			return []string{
+				"Save a quote PDF locally with slide_admin operation=get_quote_pdf quote_id=<id>.",
+			}
 		}
 	case "slide_backups":
 		switch op {
@@ -148,6 +206,8 @@ func nextStepsFor(tool, op string, args map[string]interface{}) []string {
 				"Filter to a specific action with slide_audit operation=list audit_action_name=<action> (see slide_audit operation=actions for the valid set).",
 			}
 		}
+	case "slide_saas":
+		return saasNextSteps(op, args)
 	case "slide_help":
 		switch op {
 		case "getting_started":

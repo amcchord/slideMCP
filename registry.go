@@ -41,6 +41,9 @@ var toolRegistry = map[string]ToolHandler{
 	"slide_backups":   handleBackupsTool,
 	"slide_alerts":    handleAlertsTool,
 
+	// Slide SaaS Backup (Microsoft 365) - separate product surface.
+	"slide_saas": handleSaasTool,
+
 	// Backward-compat shim (delegates to slide_overview inventory)
 	"list_all_clients_devices_and_agents": func(args map[string]interface{}) (string, error) {
 		return listAllClientsDevicesAndAgents(args)
@@ -63,6 +66,7 @@ func allToolInfos() []ToolInfo {
 		getSnapshotsToolInfo(),
 		getBackupsToolInfo(),
 		getAlertsToolInfo(),
+		getSaasToolInfo(),
 		{
 			Name: "list_all_clients_devices_and_agents",
 			Description: "Slide MCP - backward-compat alias. " +
@@ -92,6 +96,9 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 		desc += " (Read-only mode: only list/get/search operations available.)"
 	}
 	t := mcp.NewToolWithRawSchema(info.Name, desc, schemaBytes)
+	// Top-level title (MCP 2025-06-18+) is the display name hosts prefer
+	// over annotations.title; keep both in sync for older hosts.
+	t.Title = humanTitle(info.Name)
 	t.Annotations = annotationsForTool(info.Name)
 	if outSchema := outputSchemaForTool(info.Name); len(outSchema) > 0 {
 		t.RawOutputSchema = outSchema
@@ -103,8 +110,8 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 // ToolHandlerFunc shape. Permission checks mirror handleToolCall().
 //
 // When the tool declares an outputSchema (via outputSchemaForTool), the
-// MCP 2025-11-25 spec requires the response to include `structuredContent`
-// matching that schema in addition to the text content. Without it,
+// MCP spec (2025-06-18 through 2026-07-28) requires the response to include
+// `structuredContent` matching that schema in addition to the text content. Without it,
 // Claude.ai's tool-execution layer rejects the response as a schema
 // violation and surfaces a generic "Tool execution failed" to the LLM,
 // even though the raw JSON-RPC response left the server cleanly.
@@ -115,18 +122,23 @@ func toolInfoToSDKTool(info ToolInfo) (mcp.Tool, error) {
 // structuredContent) to the SDK. If the parse fails (which should never
 // happen for our handlers), we fall back to text-only - still valid per
 // spec, just won't satisfy outputSchema clients.
+//
+// The host's request context is threaded through as args[ctxArgKey] with
+// one per-tool deadline (toolCallTimeout), so a cancelled tools/call stops
+// issuing Slide requests. Handlers read it with requestContext(args).
 func adaptToolHandler(name string, handler ToolHandler) server.ToolHandlerFunc {
-	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if config.IsToolDisabled(name) {
 			return mcp.NewToolResultErrorf("tool '%s' is disabled", name), nil
 		}
 		if !config.IsToolAllowed(name) {
 			return mcp.NewToolResultErrorf("tool '%s' not available in '%s' mode", name, config.ToolsMode), nil
 		}
-		args := req.GetArguments()
-		if args == nil {
-			args = map[string]any{}
+		if !slideConnected() && name != "slide_help" {
+			return mcp.NewToolResultError(notConnectedMessage()), nil
 		}
+		args, cancel := withToolCallContext(ctx, req.GetArguments())
+		defer cancel()
 		text, err := handler(args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil

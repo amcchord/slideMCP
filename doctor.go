@@ -2,116 +2,254 @@ package main
 
 // Doctor: startup validation + the `--doctor` self-check subcommand.
 //
-// Two entry points share the same probe set:
+// Two entry points share the same probe machinery:
 //
-//   - runStartupValidation()  - called from main() before runStdioServer.
-//     Fails fast on 401/403 (clearly broken token); logs+continues on
-//     network errors so the server stays alive long enough that
-//     slide_help operation=troubleshoot is still callable.
+//   - runStartupValidation()  - runs in a goroutine alongside
+//     runStdioServer. Never exits the process; logs a per-permission
+//     summary (or a token / network remediation hint) to stderr so it
+//     lands in Claude Desktop's extension log.
 //
 //   - runDoctor()             - called when the user passes --doctor.
-//     Runs every probe, prints a checklist, exits non-zero on any
-//     failure. Idempotent and CI-friendly.
+//     Runs a wider probe set, prints a checklist, exits non-zero when the
+//     token or network is unusable. Idempotent and CI-friendly.
 //
-// The probe set:
-//   1. Authentication: a HEAD-ish GET on /v1/account succeeds with 200.
-//   2. Per-endpoint sample reads: /v1/client, /v1/device, /v1/agent.
+// Slide API tokens can be permission-scoped and expire (90 days by
+// default). Each probe is an independent read-only GET for one permission,
+// so a token that lacks `account:read` is reported as "missing
+// account:read", not as "token rejected". A 401 on every probe means the
+// token itself is invalid or expired.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
 
-// probeAccount calls /v1/account with the current token and returns
-// either (account_count, nil) on 200 or an APIError on non-2xx.
-// The count comes from the response data length, not pagination.total,
-// because the Slide API omits pagination.total for single-item responses.
-func probeAccount() (int, error) {
-	body, err := makeAPIRequest("GET", "/v1/account?limit=1", nil)
-	if err != nil {
-		return 0, err
-	}
-	var p PaginatedResponse[Account]
-	if err := json.Unmarshal(body, &p); err != nil {
-		return 0, fmt.Errorf("parse account response: %w", err)
-	}
-	if p.Pagination.Total > 0 {
-		return p.Pagination.Total, nil
-	}
-	return len(p.Data), nil
+// permissionProbe is one read-only GET that exercises one token permission.
+type permissionProbe struct {
+	Name     string
+	Endpoint string
 }
 
-// accountSummary returns a short "as <name>" string for the startup log
-// from the same /v1/account probe. Empty string if no account is visible.
-func accountSummary() string {
-	body, err := makeAPIRequest("GET", "/v1/account?limit=1", nil)
-	if err != nil {
-		return ""
-	}
-	var p PaginatedResponse[Account]
-	if err := json.Unmarshal(body, &p); err != nil {
-		return ""
-	}
-	if len(p.Data) == 0 {
-		return ""
-	}
-	a := p.Data[0]
-	if a.AccountName != "" {
-		return a.AccountName
-	}
-	return a.AccountID
+// Permission is the scoped-token permission the probe exercises.
+func (p permissionProbe) Permission() string {
+	return requiredPermission(http.MethodGet, p.Endpoint)
 }
 
-// probeCount runs `GET <endpoint>?limit=1` and returns the total count
-// from the pagination envelope, or an error.
-func probeCount(endpoint string) (int, error) {
-	body, err := makeAPIRequest("GET", endpoint+"?limit=1", nil)
-	if err != nil {
-		return 0, err
-	}
-	var p struct {
-		Pagination Pagination `json:"pagination"`
-	}
-	if err := json.Unmarshal(body, &p); err != nil {
-		return 0, fmt.Errorf("parse %s response: %w", endpoint, err)
-	}
-	return p.Pagination.Total, nil
+// startupProbes run once at launch. /v1/account is called exactly once;
+// its response also provides the account id for the log line.
+var startupProbes = []permissionProbe{
+	{"Account", "/v1/account?limit=1"},
+	{"Clients", "/v1/client?limit=1"},
+	{"Devices", "/v1/device?limit=1"},
+	{"Agents", "/v1/agent?limit=1"},
 }
 
-// authErrorHint returns a novice-friendly multi-line message for 401/403
-// responses; the empty string otherwise. Centralised so startup
-// validation and --doctor share the wording.
-func authErrorHint(err error) string {
-	if err == nil {
-		return ""
+// doctorProbes is the wider --doctor set: one read per permission family
+// the tools use.
+var doctorProbes = append(append([]permissionProbe{}, startupProbes...),
+	permissionProbe{"Backups", "/v1/backup?limit=1"},
+	permissionProbe{"Snapshots", "/v1/snapshot?limit=1"},
+	permissionProbe{"Alerts", "/v1/alert?limit=1"},
+	permissionProbe{"Users", "/v1/user?limit=1"},
+	permissionProbe{"Audit log", "/v1/audit?limit=1"},
+	permissionProbe{"File restores", "/v1/restore/file?limit=1"},
+	permissionProbe{"Image exports", "/v1/restore/image?limit=1"},
+	permissionProbe{"Recovery VMs", "/v1/restore/virt?limit=1"},
+	permissionProbe{"DR networks", "/v1/network?limit=1"},
+	permissionProbe{"Hypervisors", "/v1/hypervisor?limit=1"},
+	permissionProbe{"Reports", "/v1/report?limit=1"},
+	permissionProbe{"Billing", "/v1/billing/subscription?limit=1"},
+	permissionProbe{"SaaS tenants", "/v1/saas/tenant?limit=1"},
+)
+
+// probeOutcome classifies one probe.
+type probeOutcome string
+
+const (
+	probeOK                probeOutcome = "ok"
+	probeTokenRejected     probeOutcome = "token_rejected"     // 401
+	probeMissingPermission probeOutcome = "missing_permission" // 403 err_insufficient_permissions
+	probeForbidden         probeOutcome = "forbidden"          // other 403 (feature not enabled, role)
+	probeUnreachable       probeOutcome = "unreachable"        // no HTTP response
+	probeError             probeOutcome = "error"              // anything else
+)
+
+type probeResult struct {
+	Probe      permissionProbe
+	Permission string
+	Outcome    probeOutcome
+	Status     int
+	Codes      []string
+	Latency    time.Duration
+	Err        error
+	body       []byte // successful response, used for the account id only
+}
+
+// runProbes issues every probe independently; one failure never skips
+// the others.
+func runProbes(ctx context.Context, probes []permissionProbe) []probeResult {
+	results := make([]probeResult, 0, len(probes))
+	for _, p := range probes {
+		start := time.Now()
+		body, err := makeAPIRequestContext(ctx, http.MethodGet, p.Endpoint, nil)
+		r := probeResult{Probe: p, Permission: p.Permission(), Latency: time.Since(start), Err: err}
+		var apiErr *APIError
+		switch {
+		case err == nil:
+			r.Outcome, r.Status, r.body = probeOK, http.StatusOK, body
+		case errors.As(err, &apiErr):
+			r.Status, r.Codes = apiErr.StatusCode, apiErr.Codes
+			switch {
+			case apiErr.StatusCode == http.StatusUnauthorized:
+				r.Outcome = probeTokenRejected
+			case apiErr.StatusCode == http.StatusForbidden && apiErr.HasCode(codeInsufficientPermissions) && !apiErr.HasCode(codeSaasTenantRestricted):
+				r.Outcome = probeMissingPermission
+			case apiErr.StatusCode == http.StatusForbidden:
+				r.Outcome = probeForbidden
+			default:
+				r.Outcome = probeError
+			}
+		case networkErrorHint(err) != "":
+			r.Outcome = probeUnreachable
+		default:
+			r.Outcome = probeError
+		}
+		results = append(results, r)
 	}
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) {
-		return ""
+	return results
+}
+
+// probeAssessment summarises a probe run.
+type probeAssessment struct {
+	AnyOK         bool
+	AllRejected   bool // every probe answered 401: invalid / expired token
+	AllUnreached  bool // no probe got an HTTP response
+	Missing       []string
+	Forbidden     []string
+	OtherFailures []probeResult
+}
+
+func assessProbes(results []probeResult) probeAssessment {
+	a := probeAssessment{AllRejected: len(results) > 0, AllUnreached: len(results) > 0}
+	for _, r := range results {
+		if r.Outcome != probeTokenRejected {
+			a.AllRejected = false
+		}
+		if r.Outcome != probeUnreachable {
+			a.AllUnreached = false
+		}
+		switch r.Outcome {
+		case probeOK:
+			a.AnyOK = true
+		case probeMissingPermission, probeTokenRejected:
+			// A 401 on one endpoint while others succeed means the token's
+			// user role lacks that permission (per the Slide API docs).
+			if r.Permission != "" {
+				a.Missing = append(a.Missing, r.Permission)
+			}
+		case probeForbidden:
+			a.Forbidden = append(a.Forbidden, r.Probe.Name)
+		default:
+			a.OtherFailures = append(a.OtherFailures, r)
+		}
 	}
-	if apiErr.StatusCode != http.StatusUnauthorized && apiErr.StatusCode != http.StatusForbidden {
-		return ""
+	if a.AllRejected {
+		a.Missing = nil
 	}
+	sort.Strings(a.Missing)
+	return a
+}
+
+// probeDetail renders a probe outcome for humans: status, codes, and what
+// it means. It never includes response bodies.
+func probeDetail(r probeResult) string {
+	codes := ""
+	if len(r.Codes) > 0 {
+		codes = " " + strings.Join(r.Codes, ", ")
+	}
+	switch r.Outcome {
+	case probeOK:
+		return fmt.Sprintf("HTTP 200 in %s", r.Latency.Round(time.Millisecond))
+	case probeTokenRejected:
+		return fmt.Sprintf("HTTP 401%s - token invalid/expired, or its user role lacks %s", codes, orUnknown(r.Permission))
+	case probeMissingPermission:
+		return fmt.Sprintf("HTTP 403%s - token lacks %s", codes, orUnknown(r.Permission))
+	case probeForbidden:
+		return fmt.Sprintf("HTTP 403%s - not available to this token/account", codes)
+	case probeUnreachable:
+		return "no response: " + r.Err.Error()
+	}
+	if r.Status > 0 {
+		return fmt.Sprintf("HTTP %d%s", r.Status, codes)
+	}
+	if r.Err != nil {
+		return r.Err.Error()
+	}
+	return "unknown failure"
+}
+
+func orUnknown(permission string) string {
+	if permission == "" {
+		return "the required permission"
+	}
+	return "`" + permission + "`"
+}
+
+// accountIDFromProbes extracts the account id from the /v1/account probe.
+// Only the id is logged: names and contact details stay out of stderr (and
+// therefore out of --debug's recent_logs).
+func accountIDFromProbes(results []probeResult) string {
+	for _, r := range results {
+		if r.Outcome != probeOK || !strings.HasPrefix(r.Probe.Endpoint, "/v1/account") {
+			continue
+		}
+		var p PaginatedResponse[Account]
+		if json.Unmarshal(r.body, &p) == nil && len(p.Data) > 0 {
+			return p.Data[0].AccountID
+		}
+	}
+	return ""
+}
+
+// tokenRejectedHint is the remediation for a token that every probe
+// rejected with 401.
+func tokenRejectedHint() string {
 	return strings.TrimSpace(`
-Your Slide API token was rejected by api.slide.tech (HTTP ` + fmt.Sprintf("%d", apiErr.StatusCode) + `).
+Your Slide API token was rejected by the Slide API (HTTP 401 on every probe).
+It is invalid, revoked, or expired: permission-scoped tokens expire after
+90 days by default.
 
 To fix:
   1. Open https://console.slide.tech and sign in.
-  2. Navigate to My Settings -> API Tokens.
-  3. Generate a fresh token (or revoke + reissue the existing one).
-  4. In Claude Desktop: Settings -> Extensions -> Slide Backup -> paste
+  2. Go to My Settings -> API Tokens and create a new token. Tokens can be
+     limited to specific permissions; choose permissions that match the
+     tools mode (read permissions for read-only; add the create/write
+     permissions for the operations you use in safe/full mode).
+  3. In Claude Desktop: Settings -> Extensions -> Slide Backup -> paste
      the new token and restart the extension.
-  5. From a shell: re-run with --api-key <NEW_TOKEN> or set
-     SLIDE_API_KEY in your environment.
+  4. Claude Code, Codex, Cursor, VS Code or Windsurf: run
+     slide-mcp-server setup and paste the new token.
+  5. From a shell: re-run with --api-key <NEW_TOKEN> or set SLIDE_API_KEY.
 
-The token gives full access to your Slide account; it is stored by
-Claude Desktop and only forwarded to slide-mcp-server at launch.`) + "\n"
+The token is stored by Claude Desktop and only forwarded to
+slide-mcp-server at launch.`) + "\n"
+}
+
+// missingPermissionsHint explains how to fix a scoped token.
+func missingPermissionsHint(missing []string) string {
+	return fmt.Sprintf(`This API token works but was not granted: %s.
+Tools that need those permissions will fail with HTTP 403 err_insufficient_permissions
+(or 401 when the token's user role lacks them). If that is intended, nothing to do.
+Otherwise create a token with the needed permissions in Slide Console -> My Settings ->
+API Tokens, matching the tools mode (read-only needs only :read permissions).`, strings.Join(missing, ", "))
 }
 
 // networkErrorHint detects "no internet / firewall" style failures so
@@ -126,11 +264,11 @@ func networkErrorHint(err error) string {
 		strings.Contains(s, "connection refused") ||
 		strings.Contains(s, "i/o timeout") ||
 		strings.Contains(s, "no route to host") ||
-		strings.Contains(s, "TLS handshake") {
+		strings.Contains(s, "TLS handshake") ||
+		strings.Contains(s, "Client.Timeout") {
 		return strings.TrimSpace(`
-Could not reach api.slide.tech. The slide-mcp-server tried to call the
-Slide API and the connection failed before any HTTPS response. Likely
-causes:
+Could not reach the Slide API. The slide-mcp-server tried to call it and
+the connection failed before any HTTPS response. Likely causes:
 
   - No internet on the machine running Claude Desktop.
   - A corporate firewall / zero-trust agent is blocking outbound HTTPS
@@ -144,49 +282,63 @@ You can verify connectivity with:
 	return ""
 }
 
-// runStartupValidation is the lightweight, single-probe check that runs
-// alongside runStdioServer(). It NEVER crashes the process on ANY
-// failure - including 401/403 - because that would kill the MCP
-// transport from Claude Desktop's perspective, which manifests as
-// "Failed to call tool" with no useful diagnostic for the operator.
+// startupProbeTimeout bounds the whole startup probe run.
+const startupProbeTimeout = 60 * time.Second
+
+// runStartupValidation is the lightweight check that runs alongside
+// runStdioServer(). It NEVER crashes the process on ANY failure - that
+// would kill the MCP transport from Claude Desktop's perspective, which
+// manifests as "Failed to call tool" with no useful diagnostic.
 //
-// Instead we log a clear remediation message to stderr (which surfaces
-// in Claude Desktop's extension log panel) and let the server come up.
-// Each subsequent tool call surfaces the same friendly auth error via
-// the per-status APIError hints, and slide_help operation=troubleshoot
-// remains callable so the LLM can guide the user to a fix.
+// Instead it logs a clear summary to stderr (which surfaces in Claude
+// Desktop's extension log panel) and lets the server come up. Each tool
+// call surfaces the same guidance via the per-status APIError hints, and
+// slide_help operation=troubleshoot remains callable.
 func runStartupValidation() {
-	total, err := probeAccount()
-	if err == nil {
-		summary := accountSummary()
-		if summary != "" {
-			stderrLogger.Printf("slide-mcp-server: connected to Slide as %s (%d account(s) visible)\n", summary, total)
-		} else {
-			stderrLogger.Printf("slide-mcp-server: connected to Slide successfully (%d account(s) visible)\n", total)
+	ctx, cancel := context.WithTimeout(context.Background(), startupProbeTimeout)
+	defer cancel()
+	for _, line := range startupValidationReport(runProbes(ctx, startupProbes)) {
+		stderrLogger.Println(line)
+	}
+}
+
+// startupValidationReport turns probe results into stderr log lines.
+func startupValidationReport(results []probeResult) []string {
+	a := assessProbes(results)
+	switch {
+	case a.AllUnreached:
+		lines := []string{"", "slide-mcp-server: WARNING - could not reach the Slide API at startup."}
+		if len(results) > 0 {
+			lines = append(lines, networkErrorHint(results[0].Err))
 		}
-		return
+		return append(lines, "The server will start anyway; slide_help operation=troubleshoot remains callable. Restart once connectivity is restored.")
+	case a.AllRejected:
+		return []string{
+			"",
+			"slide-mcp-server: WARNING - the Slide API rejected the API token at startup (HTTP 401).",
+			tokenRejectedHint(),
+			"The server is still running so slide_help remains callable, but every API-backed tool will return an auth error until the token is fixed.",
+			"Run `slide_help operation=debug` from a chat (or `slide-mcp-server --doctor` from a shell) for per-permission results.",
+		}
 	}
 
-	if hint := authErrorHint(err); hint != "" {
-		stderrLogger.Println("")
-		stderrLogger.Println("slide-mcp-server: WARNING - Slide API token was rejected at startup.")
-		stderrLogger.Println(hint)
-		stderrLogger.Println("The server is still running so slide_help (and any cached responses) remain callable, but every API-backed tool will return an auth error until the token is fixed.")
-		stderrLogger.Println("Underlying error:", err)
-		stderrLogger.Println("Run `slide_help operation=debug` from a chat (or `slide-mcp-server --debug` from a shell) for full diagnostics.")
-		return
+	var lines []string
+	if a.AnyOK {
+		who := "connected to Slide"
+		if id := accountIDFromProbes(results); id != "" {
+			who += " (account " + id + ")"
+		}
+		lines = append(lines, "slide-mcp-server: "+who+".")
+	} else {
+		lines = append(lines, "slide-mcp-server: WARNING - the API token was accepted but none of the startup probes succeeded.")
 	}
-
-	if hint := networkErrorHint(err); hint != "" {
-		stderrLogger.Println("")
-		stderrLogger.Println("slide-mcp-server: WARNING - could not reach Slide API at startup.")
-		stderrLogger.Println(hint)
-		stderrLogger.Println("The server will start anyway; slide_help operation=troubleshoot remains callable. Restart once connectivity is restored.")
-		return
+	if len(a.Missing) > 0 {
+		lines = append(lines, "slide-mcp-server: NOTE - "+missingPermissionsHint(a.Missing))
 	}
-
-	stderrLogger.Println("slide-mcp-server: WARNING - startup probe of /v1/account failed:", err)
-	stderrLogger.Println("The server will start anyway; tool calls will surface the underlying error.")
+	for _, r := range a.OtherFailures {
+		lines = append(lines, fmt.Sprintf("slide-mcp-server: WARNING - startup probe %s (%s) failed: %s", r.Probe.Name, r.Probe.Endpoint, probeDetail(r)))
+	}
+	return lines
 }
 
 // doctorCheck is one row in the doctor checklist.
@@ -196,14 +348,24 @@ type doctorCheck struct {
 	Detail string
 }
 
-// runDoctor is the --doctor subcommand. Probes everything that
-// matters, prints a clean checklist, exits non-zero on any FAIL.
-// Reusable from CI (--doctor --json would be a future addition).
+// doctorHTTPTimeout bounds the unauthenticated reachability check.
+const doctorHTTPTimeout = 10 * time.Second
+
+// runDoctor is the --doctor subcommand.
 func runDoctor() {
-	fmt.Printf("slide-mcp-server v%s -- doctor\n", Version)
-	fmt.Printf("Base URL: %s\n", APIBaseURL)
-	fmt.Printf("Tools mode: %s\n", config.ToolsMode)
-	fmt.Println(strings.Repeat("-", 60))
+	os.Exit(runDoctorChecks(os.Stdout))
+}
+
+// runDoctorChecks probes everything that matters, prints a checklist to w
+// and returns the process exit code: non-zero when no token is
+// configured, the API is unreachable, the token is rejected, or no probe
+// succeeds. Missing permissions are warnings: scoped tokens are a valid
+// configuration.
+func runDoctorChecks(w io.Writer) int {
+	fmt.Fprintf(w, "slide-mcp-server v%s -- doctor\n", Version)
+	fmt.Fprintf(w, "Base URL: %s\n", APIBaseURL)
+	fmt.Fprintf(w, "Tools mode: %s\n", config.ToolsMode)
+	fmt.Fprintln(w, strings.Repeat("-", 72))
 
 	checks := []doctorCheck{}
 	addCheck := func(name, status, detail string) {
@@ -213,65 +375,64 @@ func runDoctor() {
 	if apiKey == "" {
 		addCheck("API token configured", "FAIL", "no token provided via --api-key or SLIDE_API_KEY")
 	} else {
-		shown := apiKey
-		if len(shown) > 8 {
-			shown = shown[:4] + "..." + shown[len(shown)-2:]
-		}
-		addCheck("API token configured", "OK", fmt.Sprintf("token=%s", shown))
+		addCheck("API token configured", "OK", "token="+maskedAPIKey())
 	}
 
-	// Connectivity probe (DNS + TLS to api.slide.tech). Cheap GET with
-	// no auth payload required - we just need *some* response.
+	// Connectivity probe (DNS + TLS). Unauthenticated; any HTTP response
+	// proves reachability.
 	netStart := time.Now()
-	netCheck := doctorCheck{Name: "Network reachability (api.slide.tech)"}
-	resp, netErr := http.Get(APIBaseURL + "/")
-	netLatency := time.Since(netStart)
+	netCheck := doctorCheck{Name: "Network reachability"}
+	netClient := &http.Client{Timeout: doctorHTTPTimeout}
+	resp, netErr := netClient.Get(APIBaseURL + "/")
 	if netErr != nil {
 		netCheck.Status = "FAIL"
 		netCheck.Detail = netErr.Error()
 	} else {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		netCheck.Status = "OK"
-		netCheck.Detail = fmt.Sprintf("HTTP %d in %s", resp.StatusCode, netLatency.Round(time.Millisecond))
+		netCheck.Detail = fmt.Sprintf("HTTP %d in %s", resp.StatusCode, time.Since(netStart).Round(time.Millisecond))
 	}
 	checks = append(checks, netCheck)
 
-	// Auth probe (only run if token + connectivity look OK).
-	if apiKey != "" && netErr == nil {
-		_, err := probeAccount()
+	var assessment probeAssessment
+	probed := apiKey != "" && netErr == nil
+	if probed {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		results := runProbes(ctx, doctorProbes)
+		cancel()
+		assessment = assessProbes(results)
+		for _, r := range results {
+			status := "OK"
+			switch r.Outcome {
+			case probeOK:
+			case probeMissingPermission, probeForbidden:
+				status = "WARN"
+			case probeTokenRejected:
+				status = "WARN"
+				if assessment.AllRejected {
+					status = "FAIL"
+				}
+			default:
+				status = "FAIL"
+			}
+			name := r.Probe.Name
+			if r.Permission != "" {
+				name = fmt.Sprintf("%s (%s)", r.Probe.Name, r.Permission)
+			}
+			addCheck(name, status, probeDetail(r))
+		}
 		switch {
-		case err == nil:
-			addCheck("Authentication (/v1/account)", "OK", "200 - token accepted")
+		case assessment.AllRejected:
+			addCheck("Authentication", "FAIL", "every probe answered 401 - token invalid, revoked, or expired")
+		case assessment.AnyOK:
+			addCheck("Authentication", "OK", "token accepted")
 		default:
-			detail := err.Error()
-			if hint := authErrorHint(err); hint != "" {
-				detail = "401/403 - token rejected (run --doctor for full guidance)"
-			}
-			addCheck("Authentication (/v1/account)", "FAIL", detail)
+			addCheck("Authentication", "FAIL", "token accepted, but it cannot read any probed endpoint")
 		}
 	}
 
-	// Per-endpoint sample reads. Skipped if auth failed.
-	if apiKey != "" && netErr == nil && hasOK(checks, "Authentication (/v1/account)") {
-		for _, ep := range []struct {
-			name, path string
-		}{
-			{"Clients endpoint", "/v1/client"},
-			{"Devices endpoint", "/v1/device"},
-			{"Agents endpoint", "/v1/agent"},
-		} {
-			total, err := probeCount(ep.path)
-			if err != nil {
-				addCheck(ep.name, "FAIL", err.Error())
-			} else {
-				addCheck(ep.name, "OK", fmt.Sprintf("total=%d", total))
-			}
-		}
-	}
-
-	// Print results.
-	failed := 0
+	failed, warned := 0, 0
 	for _, c := range checks {
 		mark := "OK   "
 		switch c.Status {
@@ -280,54 +441,39 @@ func runDoctor() {
 			failed++
 		case "WARN":
 			mark = "WARN "
+			warned++
 		}
 		if c.Detail != "" {
-			fmt.Printf("[%s] %-40s %s\n", mark, c.Name, c.Detail)
+			fmt.Fprintf(w, "[%s] %-44s %s\n", mark, c.Name, c.Detail)
 		} else {
-			fmt.Printf("[%s] %s\n", mark, c.Name)
+			fmt.Fprintf(w, "[%s] %s\n", mark, c.Name)
 		}
 	}
+	fmt.Fprintln(w, strings.Repeat("-", 72))
 
-	fmt.Println(strings.Repeat("-", 60))
-	if failed == 0 {
-		fmt.Println("All checks passed.")
-		os.Exit(0)
-	}
-
-	// Print remediation hints for the first failure that has one.
-	for _, c := range checks {
-		if c.Status != "FAIL" {
-			continue
-		}
-		if strings.HasPrefix(c.Name, "Authentication") {
-			fmt.Println("")
-			fmt.Println(strings.TrimSpace(`
-Authentication failed. To fix:
-  1. Open https://console.slide.tech and sign in.
-  2. My Settings -> API Tokens -> generate a fresh token.
-  3. Re-run with --api-key <NEW_TOKEN> or update SLIDE_API_KEY.`))
-			break
-		}
-		if strings.HasPrefix(c.Name, "Network") {
-			fmt.Println("")
-			fmt.Println(strings.TrimSpace(`
+	switch {
+	case netErr != nil:
+		fmt.Fprintln(w, "")
+		fmt.Fprintln(w, strings.TrimSpace(`
 Network probe failed. Check internet connectivity, then verify that
 outbound HTTPS to api.slide.tech is allowed by any firewall or
 zero-trust agent on this machine.`))
-			break
-		}
+	case probed && assessment.AllRejected:
+		fmt.Fprintln(w, "")
+		fmt.Fprint(w, tokenRejectedHint())
+	case probed && len(assessment.Missing) > 0:
+		fmt.Fprintln(w, "")
+		fmt.Fprintln(w, missingPermissionsHint(assessment.Missing))
 	}
 
-	fmt.Printf("\n%d check(s) failed.\n", failed)
-	os.Exit(1)
-}
-
-// hasOK is a tiny helper used by runDoctor to gate downstream probes.
-func hasOK(checks []doctorCheck, name string) bool {
-	for _, c := range checks {
-		if c.Name == name && c.Status == "OK" {
-			return true
+	if failed == 0 {
+		if warned > 0 {
+			fmt.Fprintf(w, "\nAll required checks passed (%d warning(s)).\n", warned)
+		} else {
+			fmt.Fprintln(w, "All checks passed.")
 		}
+		return 0
 	}
-	return false
+	fmt.Fprintf(w, "\n%d check(s) failed.\n", failed)
+	return 1
 }

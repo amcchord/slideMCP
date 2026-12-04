@@ -14,7 +14,7 @@ const sharedListEnvelopeSchema = `{
   "additionalProperties": true,
   "properties": {
     "data":       {"description": "Items in the current page (may be summary or detailed depending on the requested format).", "type": "array"},
-    "pagination": {"type": "object", "properties": {"next_offset": {"type": "integer"}, "total": {"type": "integer"}}},
+    "pagination": {"type": "object", "properties": {"next_offset": {"type": "integer"}}},
     "count":      {"type": "integer"}
   }
 }`
@@ -42,7 +42,7 @@ func outputSchemaForTool(name string) json.RawMessage {
 	case "slide_overview":
 		return json.RawMessage(sharedRollupSchema)
 	case "slide_files", "slide_audit", "slide_clients", "slide_admin",
-		"slide_devices", "slide_agents", "slide_snapshots":
+		"slide_devices", "slide_agents", "slide_snapshots", "slide_saas":
 		// Mostly list+single hybrid surfaces; envelope shape is closest.
 		return json.RawMessage(sharedListEnvelopeSchema)
 	case "slide_recovery", "slide_alerts", "slide_backups":

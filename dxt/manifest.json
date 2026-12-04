@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "slide-mcp-server",
   "display_name": "Slide Backup",
-  "version": "5.1.0",
+  "version": "5.2.0",
   "description": "Ask Claude about your Slide backups: find files, restore data, boot recovery VMs, triage alerts. Designed for MSP technicians; no IDs to memorise.",
-  "long_description": "Slide MCP Server v5.1.0 connects Claude Desktop directly to your Slide BCDR / backup environment with a reliable, novice-first toolkit.\n\nClaude reaches for this extension whenever you mention Slide, BCDR, business continuity, disaster recovery, backups, snapshots, restores, recovery VMs, file recovery, image exports, DR networks, audit logs, or unresolved alerts. You never have to spell out 'use the Slide MCP'.\n\nWhat you can ask in plain English:\n  * 'Are all my Slide boxes healthy?'\n  * 'Did backups run last night for ACME?'\n  * 'Find Q4-budget.xlsx on Bob's laptop and restore Tuesday's version.'\n  * 'Boot a recovery VM for DC-01.'\n  * 'What unresolved alerts do I have? Sort worst first.'\n  * 'What changed in the last 24 hours?'\n\nNo IDs to memorise: every tool that needs an agent_id / device_id / client_id also accepts name_hint - pass a hostname, display name, or any substring ('Bob's laptop', 'ACME', 'DC-01') and the server fuzzy-resolves it server-side. Ambiguous matches return a structured list of candidates so the assistant can ask you to pick one.\n\nNew in v5.1.0:\n  * Faster complete inventory and health through three concurrent, fully paginated bulk reads.\n  * Bounded API requests with hard deadlines, response-size limits, capped backoff, and mutation-safe retry rules.\n  * Runtime JSON Schema validation and compatibility coverage for Claude Desktop and OpenAI Codex protocol profiles.\n  * A real offline contract/subprocess harness plus live read-only smoke and cross-platform CI.\n  * Correct Linux amd64/arm64 selection inside the MCPB and legacy installer download aliases.\n  * Developer ID signed and Apple-notarized universal macOS delivery, enforced before release.\n\nAlso includes slide_help discovery, 6 slash-command prompts, 11 slide:// resources, server-side fuzzy name resolution, --doctor / --debug diagnostics, next_steps hints, and three permission tiers (read-only / safe / full).\n\nThis bundle includes signed and notarized binaries for macOS (Apple Silicon + Intel), Linux (amd64 + arm64), and Windows (amd64); the right binary is launched automatically for your machine.\n\nGenerate an API token at console.slide.tech under My Settings -> API Tokens. The token is stored by Claude Desktop and only sent to the slide-mcp-server process; it is never written into any project file.",
+  "long_description": "Slide MCP Server v5.2.0 connects Claude Desktop directly to your Slide BCDR / backup environment with a reliable, novice-first toolkit.\n\nClaude reaches for this extension whenever you mention Slide, BCDR, business continuity, disaster recovery, backups, snapshots, restores, recovery VMs, file recovery, image exports, DR networks, Hyper-V or NAS protection, Microsoft 365 backup, client reports, billing, audit logs, or unresolved alerts. You never have to spell out 'use the Slide MCP'.\n\nWhat you can ask in plain English:\n  * 'Are all my Slide boxes healthy?'\n  * 'Did backups run last night for ACME?'\n  * 'Find Q4-budget.xlsx on Bob's laptop and restore Tuesday's version.'\n  * 'Boot a recovery VM for DC-01.'\n  * 'What unresolved alerts do I have? Sort worst first.'\n  * 'What changed in the last 24 hours?'\n  * 'Recover Bob's deleted email about the Q3 contract.' (Microsoft 365)\n  * 'Protect the VMs on our Hyper-V host.'\n\nNo IDs to memorise: every tool that needs an agent_id / device_id / client_id also accepts name_hint - pass a hostname or display name ('Bob's laptop', 'ACME', 'DC-01') and the server resolves it across your whole account. Lookups accept partial names; anything that changes something acts only on an exact name match and otherwise asks you to confirm the candidate.\n\nNew in v5.2.0:\n  * Slide API v1.53.0: Microsoft 365 SaaS Backup (slide_saas), Hyper-V agentless and NAS protection, client reports, billing, and the alert-type catalog.\n  * Safer by default: no data sent to third-party helper sites, recovery credentials redacted unless requested, and strict ID validation.\n  * Clear token diagnostics: errors name the missing API permission, and --doctor checks each permission separately.\n  * Fixed recovery VM NAT networking, WireGuard peer deletion, and name matching beyond the first 50 items.\n  * Every operation verified against the Slide API specification in CI.\n\nAlso includes slide_help discovery, 6 slash-command prompts, slide:// resources, server-side name resolution, --doctor / --debug diagnostics, next_steps hints, and three permission tiers (read-only / safe / full).\n\nThis bundle includes signed and notarized binaries for macOS (Apple Silicon + Intel), Linux (amd64 + arm64), and Windows (amd64); the right binary is launched automatically for your machine.\n\nGenerate an API token at console.slide.tech under My Settings -> API Tokens. The token is stored by Claude Desktop and only sent to the slide-mcp-server process; it is never written into any project file.",
   "author": {
     "name": "Slide",
     "email": "hey@slide.tech",
@@ -37,13 +37,14 @@
     {"name": "slide_files", "description": "Search, browse, restore, and push files from Slide snapshots."},
     {"name": "slide_recovery", "description": "Boot recovery VMs, export images, and manage DR networks."},
     {"name": "slide_audit", "description": "Query the Slide account audit log."},
-    {"name": "slide_clients", "description": "Manage Slide MSP clients."},
-    {"name": "slide_admin", "description": "Manage Slide users and account settings."},
+    {"name": "slide_clients", "description": "Manage Slide MSP clients and scheduled client reports."},
+    {"name": "slide_admin", "description": "Manage Slide users and account settings, and view billing."},
     {"name": "slide_devices", "description": "Inspect and manage Slide backup appliances."},
-    {"name": "slide_agents", "description": "Inspect and manage agents on protected systems."},
+    {"name": "slide_agents", "description": "Manage protected systems, including Hyper-V agentless and NAS protection."},
     {"name": "slide_snapshots", "description": "Inspect Slide backup snapshots and verification results."},
     {"name": "slide_backups", "description": "Inspect backup status and start backups."},
-    {"name": "slide_alerts", "description": "Triage and manage Slide alerts."},
+    {"name": "slide_alerts", "description": "Triage Slide alerts and browse the alert-type catalog."},
+    {"name": "slide_saas", "description": "Back up, browse, and restore Microsoft 365 mailboxes, OneDrive, SharePoint, and Teams with Slide SaaS Backup."},
     {"name": "list_all_clients_devices_and_agents", "description": "Backward-compatible Slide inventory alias."}
   ],
   "tools_generated": false,
@@ -82,14 +83,14 @@
     "api_key": {
       "type": "string",
       "title": "Slide API Token (looks like tk_xxxxxxxxxxxx_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)",
-      "description": "Paste your Slide API token. Generate one at console.slide.tech -> My Settings -> API Tokens. The token gives full access to your Slide account; it is stored by Claude Desktop and only forwarded to the slide-mcp-server process at launch. To verify a token outside Claude Desktop, run: slide-mcp-server --api-key <token> --doctor",
+      "description": "Paste your Slide API token. Create one in Slide Console -> My Settings -> API Tokens. Tokens can be limited to specific permissions and expire after 90 days by default: choose permissions that match the Tool permissions mode below (read permissions for read-only; add create/write permissions for safe; add delete permissions for full). The token is stored by Claude Desktop and only forwarded to the slide-mcp-server process at launch. To check which permissions a token has, run: slide-mcp-server --api-key <token> --doctor",
       "sensitive": true,
       "required": true
     },
     "tools_mode": {
       "type": "string",
       "title": "Tool permissions (type one of: read-only, safe, full)",
-      "description": "read-only = only list/get/search/browse (good for monitoring dashboards). safe (default, recommended) = everything except deletes and device poweroff/reboot (covers restores, backup launch, agent/device settings, alert resolution). full = unrestricted, including deletes and device power-cycle. Leave blank for the safe default. Legacy aliases reporting/restores/full-safe still work.",
+      "description": "read-only = only list/get/search/browse (good for monitoring dashboards). safe (default, recommended) = everything except deletes and device poweroff/reboot (covers restores, backup launch, agent/device settings, alert resolution). full = unrestricted, including deletes and device power-cycle. Leave blank for the safe default; case and surrounding spaces are ignored. Legacy aliases reporting/restores/full-safe still work. Your API token needs the matching permissions.",
       "default": "safe",
       "required": false
     }

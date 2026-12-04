@@ -39,14 +39,14 @@ var helpExamplesMD string
 
 func handleHelpTool(args map[string]interface{}) (string, error) {
 	return HandleToolWithOperations(CreateToolConfig("slide_help", ToolOperations{
-		"getting_started":  handleHelpGettingStarted,
-		"examples":         handleHelpExamples,
-		"glossary":         handleHelpGlossary,
-		"troubleshoot":     handleHelpTroubleshoot,
-		"list_prompts":     handleHelpListPrompts,
-		"list_resources":   handleHelpListResources,
-		"what_can_you_do":  handleHelpWhatCanYouDo,
-		"debug":            handleHelpDebug,
+		"getting_started": handleHelpGettingStarted,
+		"examples":        handleHelpExamples,
+		"glossary":        handleHelpGlossary,
+		"troubleshoot":    handleHelpTroubleshoot,
+		"list_prompts":    handleHelpListPrompts,
+		"list_resources":  handleHelpListResources,
+		"what_can_you_do": handleHelpWhatCanYouDo,
+		"debug":           handleHelpDebug,
 	}), args)
 }
 
@@ -75,9 +75,9 @@ func getHelpToolInfo() ToolInfo {
 			"example user questions paired with first tool calls), `glossary` (Slide-specific terminology), " +
 			"`troubleshoot` (token / network / permission diagnostics), `list_prompts` and `list_resources` " +
 			"(what slash-commands and slide:// URIs the server exposes), `what_can_you_do` (terse capability " +
-			"summary tagged by permission tier), `debug` (FULL diagnostic dump: version, runtime, config, env, " +
-			"DNS, TLS, live probes against /v1/account /v1/client /v1/device /v1/agent with HTTP status + body " +
-			"excerpts, name_resolver cache state, recent stderr logs - paste-safe; api_key is masked). " +
+			"summary tagged by permission tier), `debug` (diagnostic dump: version, runtime, config, " +
+			"DNS, TLS, live probes against /v1/account /v1/client /v1/device /v1/agent, name_resolver cache state, " +
+			"recent stderr logs; the api_key is masked). " +
 			"If any tool call returns isError=true or you see a generic 'Tool execution failed', " +
 			"immediately call slide_help operation=debug so the user can see what's actually wrong.",
 		InputSchema: map[string]interface{}{
@@ -96,6 +96,9 @@ func handleHelpGettingStarted(_ map[string]interface{}) (string, error) {
 		mode = config.ToolsMode
 	}
 	prefix := fmt.Sprintf("slide-mcp-server v%s, permission tier=%s\n\n", Version, mode)
+	if !slideConnected() {
+		prefix += setupNeededMarkdown()
+	}
 	return prefix + helpWelcomeMD, nil
 }
 
@@ -194,33 +197,40 @@ func handleHelpWhatCanYouDo(_ map[string]interface{}) (string, error) {
 		"List snapshot versions of a path, browse a created restore session.",
 		"Triage unresolved alerts in severity order.",
 		"Query the Slide audit log for compliance / 'what changed?' investigations.",
-		"List clients, devices, agents, snapshots, backup runs, users, accounts.",
+		"List clients, devices, agents, snapshots, backup runs, users, accounts, client reports, hypervisors and their VMs.",
+		"Read Slide billing: invoices, credit memos, quotes, subscriptions/license counts (PDFs saved to a local folder).",
+		"SaaS Backup (Microsoft 365): list tenants, mailboxes/OneDrive/SharePoint/Teams resources, backup runs and recovery points; browse and search backed-up mail and files.",
 	}
 	safeOnly := []string{
 		"Kick off on-demand backups, create/manage restore sessions, push files back to protected systems.",
 		"Boot recovery VMs from snapshots, export disk images (VHD/VHDX/VMDK/QCOW2/RAW), generate RDP bookmarks.",
 		"Create and update DR networks, IPSec connections, port forwards, and WireGuard peers.",
 		"Update agent backup schedules, retention policies, restore defaults, volume settings, alert configs.",
+		"Create agents and pair codes, NAS agents, connect Hyper-V hypervisors and protect their VMs (these create billable protected systems).",
+		"Create, update and schedule client reports; send a report to its recipients now.",
 		"Update device hostnames / display names / network configuration. Create or modify VLANs.",
 		"Resolve / re-open alerts; update account alert email recipients.",
+		"SaaS Backup (Microsoft 365): start backups and Discovery, pause/resume tenants and resources, create download/Share Links, restore data back into a tenant (recovery_folder / in_place_append / new_library).",
 	}
 	fullOnly := []string{
-		"Delete agents, clients, snapshots, restore sessions, VMs, image exports, DR networks, VLANs, port forwards, IPSec peers, WireGuard peers.",
+		"Delete clients, client reports and report schedules, file restore sessions, recovery VMs, image exports, DR networks and their IPsec connections / port forwards / WireGuard peers, device VLANs, and agent passphrases.",
+		"File pushes with restore_location=in_place_overwrite (replaces the live file on the protected system).",
 		"Remotely power off or reboot a Slide device.",
+		"SaaS Backup cloud restores with restore_location=in_place_overwrite (permanently replaces live Microsoft 365 files).",
 	}
 
 	out := map[string]interface{}{
 		"permission_tier": mode,
 		"always_available": map[string]interface{}{
-			"description": "Available in every permission tier (read-only, safe, full).",
+			"description":  "Available in every permission tier (read-only, safe, full).",
 			"capabilities": always,
 		},
 		"requires_safe_or_full": map[string]interface{}{
-			"description": "Available in `safe` (the default) and `full`. Blocked in `read-only`.",
+			"description":  "Available in `safe` (the default) and `full`. Blocked in `read-only`.",
 			"capabilities": safeOnly,
 		},
 		"requires_full": map[string]interface{}{
-			"description": "Available only in `full` (irreversible / power-cycle operations).",
+			"description":  "Available only in `full` (irreversible / power-cycle operations).",
 			"capabilities": fullOnly,
 		},
 		"note": fmt.Sprintf("Current tier is %q. Change it in Claude Desktop -> Settings -> Extensions -> Slide Backup -> Tool permissions.", mode),

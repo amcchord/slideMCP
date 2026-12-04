@@ -26,11 +26,13 @@ type BaseToolConfig struct {
 
 // HandleToolWithOperations provides a shared base handler that eliminates boilerplate
 // across all tool files by handling:
-// 1. Operation parameter extraction and validation
-// 2. Permission checking via config.IsOperationAllowed()
-// 3. Optional name_hint -> *_id resolution before dispatch
-// 4. Operation dispatch to specific handlers
-// 5. Standardized error handling
+//  1. Operation parameter extraction and validation
+//  2. Permission checking via config.IsOperationAllowed()
+//  3. Optional name_hint -> *_id resolution before dispatch
+//  4. Rejecting malformed or empty *_id / path-parameter arguments, before
+//     and after resolution (id_validation.go)
+//  5. Operation dispatch to specific handlers
+//  6. Standardized error handling
 func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interface{}) (string, error) {
 	operation, ok := args["operation"].(string)
 	if !ok {
@@ -46,24 +48,50 @@ func HandleToolWithOperations(toolConfig BaseToolConfig, args map[string]interfa
 		return "", unknownOperationError(toolConfig.ToolName, operation, toolConfig.Operations)
 	}
 
+	// _tool / _resolution are server-internal; never trust caller-supplied
+	// values for them.
+	delete(args, "_resolution")
+	delete(args, "_tool")
+
+	// Malformed *_id / path-parameter values never reach the resolver or a
+	// handler (some candidate lookups are scoped by another ID such as
+	// tenant_id). Empty values are checked after resolution, where
+	// name_hint may have filled them in. See id_validation.go.
+	if err := validateIDArgs(args, true); err != nil {
+		return "", err
+	}
+
 	if spec, ok := toolConfig.Resolutions[operation]; ok {
-		hintResp, err := resolveNameHint(args, spec)
+		hintResp, err := resolveNameHintWithPolicy(args, spec, nameHintPolicyFor(toolConfig.ToolName, operation))
 		if err != nil {
 			return "", err
 		}
 		if hintResp != "" {
-			// Structured "no_match" / "ambiguous" response - surface as
-			// the tool's successful response so the LLM can paraphrase
-			// candidates back to the user.
+			// Structured "no_match" / "ambiguous" / "confirmation_required"
+			// response - surface as the tool's successful response so the
+			// LLM can paraphrase candidates back to the user.
 			return hintResp, nil
 		}
+	}
+
+	// Every ID a handler will interpolate into a URL - including IDs the
+	// resolver just filled in - must be a plain, non-empty Slide ID.
+	if err := validateIDArgs(args, false); err != nil {
+		return "", err
 	}
 
 	// Stash the tool name so format.go can compute next_steps hints
 	// without each handler having to thread it through.
 	args["_tool"] = toolConfig.ToolName
 
-	return handler(args)
+	out, err := handler(args)
+	if err != nil {
+		return out, err
+	}
+	// Every JSON-object response to a call that used name_hint says what
+	// the hint resolved to, including mutating operations whose handlers
+	// don't go through formatSingle / formatList.
+	return withResolvedBlock(out, args), nil
 }
 
 // CreateToolConfig is a helper function to create tool configurations more easily

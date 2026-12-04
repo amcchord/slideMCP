@@ -23,6 +23,28 @@ jobs:
       - run: go test -race -shuffle=on ./...
       - run: go vet ./...
 
+  static-analysis:
+    name: staticcheck and govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      # go.mod pins `toolchain go1.27.4`; print what actually runs so a
+      # stdlib finding can be traced to the toolchain in use.
+      - run: go version
+      # Versions pinned in the Makefile (lint / vulncheck targets); both
+      # support the go 1.26 directive and the Go 1.27 toolchain.
+      - run: make lint
+      - run: make vulncheck
+      - name: Generated code is current
+        run: |
+          go generate ./...
+          git diff --exit-code -- permissions_gen.go
+
   cross-build:
     name: Cross-platform build
     runs-on: ubuntu-latest
@@ -51,6 +73,7 @@ jobs:
       - name: ShellCheck active scripts
         run: |
           shellcheck \
+            install.sh \
             smoke_test.sh \
             dxt/launchers/slide-mcp-server-linux \
             scripts/install-claude-code.sh \
@@ -59,8 +82,45 @@ jobs:
             scripts/package-release.sh \
             scripts/release-all-in-one.sh \
             scripts/setup-dev.sh \
+            scripts/test-install.sh \
             scripts/verify-dxt.sh \
             scripts/verify-release.sh
+
+  installer:
+    name: install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # Go builds the real slide-mcp-server the tests also install and drive.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Offline: fake releases served on 127.0.0.1, temp HOME and install dir.
+      - run: scripts/test-install.sh
+
+  installer-windows:
+    name: install.ps1 (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Go builds the stub exes and the real slide-mcp-server.exe.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: ./scripts/test-install.ps1 -Shell powershell
+      - name: PowerShell 7
+        shell: pwsh
+        run: ./scripts/test-install.ps1 -Shell pwsh
 
   mcpb:
     name: MCPB bundle and manifest

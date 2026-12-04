@@ -63,17 +63,8 @@ if [ -z "$MCP_SERVER_PATH" ]; then
         "../slide-mcp-server"
         "/usr/local/bin/slide-mcp-server"
         "$HOME/.local/bin/slide-mcp-server"
-        "./release/v2.4.0/slide-mcp-server-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+        "./build/slide-mcp-server"
     )
-    
-    # Handle macOS architecture naming
-    if [ "$(uname -s)" = "Darwin" ]; then
-        if [ "$(uname -m)" = "arm64" ]; then
-            SEARCH_PATHS+=("./release/v2.4.0/slide-mcp-server-macos-arm64")
-        else
-            SEARCH_PATHS+=("./release/v2.4.0/slide-mcp-server-macos-x64")
-        fi
-    fi
     
     for path in "${SEARCH_PATHS[@]}"; do
         if [ -f "$path" ] && [ -x "$path" ]; then

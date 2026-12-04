@@ -242,3 +242,41 @@ func commonSinglePropertiesNoList() map[string]interface{} {
 		},
 	}
 }
+
+// withResolvedBlock adds `_resolved` (what a name_hint resolved to) to a
+// JSON-object response when args carries a resolution and the handler did
+// not already include one. Arrays, plain text and invalid JSON pass
+// through unchanged so this can never turn a valid response into an
+// invalid one; values are kept as raw JSON so numbers keep full precision.
+func withResolvedBlock(body string, args map[string]interface{}) string {
+	resolution, ok := args["_resolution"]
+	if !ok || resolution == nil {
+		return body
+	}
+	trimmed := strings.TrimSpace(body)
+	if !strings.HasPrefix(trimmed, "{") {
+		return body
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
+		return body
+	}
+	if _, exists := fields["_resolved"]; exists {
+		return body
+	}
+	raw, err := json.Marshal(resolution)
+	if err != nil {
+		return body
+	}
+	fields["_resolved"] = raw
+	var out []byte
+	if strings.Contains(trimmed, "\n") {
+		out, err = json.MarshalIndent(fields, "", "  ")
+	} else {
+		out, err = json.Marshal(fields)
+	}
+	if err != nil {
+		return body
+	}
+	return string(out)
+}

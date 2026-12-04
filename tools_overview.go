@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -64,7 +65,8 @@ func getOverviewToolInfo() ToolInfo {
 			"Operations: `inventory` (full clients -> devices -> agents tree, the answer to \"what do we have?\"), " +
 			"`health` (one-line-per-device-and-agent summary with stale/healthy flags - the answer to \"are all my Slide boxes OK?\"), " +
 			"`for_client` (deep view of a single client's devices + agents + open alerts; accepts client_id OR name_hint), " +
-			"`for_device` (deep view of one device's agents + recent backups + open alerts; accepts device_id OR name_hint). " +
+			"`for_device` (deep view of one device's agents + open alerts; accepts device_id OR name_hint). " +
+			"If a sub-request fails (e.g. the token lacks `alert:read`) the response keeps what succeeded and adds `partial: true` + `errors[]`. " +
 			"Read-only and safe to call at the start of any conversation - call it before asking the user clarifying questions about their environment.",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
@@ -103,29 +105,33 @@ func handleOverviewHealth(args map[string]interface{}) (string, error) {
 		staleMinutes = 30
 	}
 
+	ctx := requestContextFor(args)
 	var (
-		devices   []Device
-		agents    []Agent
-		deviceErr error
-		agentErr  error
-		wg        sync.WaitGroup
+		devices                 []Device
+		agents                  []Agent
+		deviceTrunc, agentTrunc bool
+		deviceErr, agentErr     error
+		wg                      sync.WaitGroup
 	)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		devices, deviceErr = fetchAllPaginated[Device]("/v1/device")
+		devices, deviceTrunc, deviceErr = fetchPaginatedUpTo[Device](ctx, "/v1/device", maxPaginatedEntities)
 	}()
 	go func() {
 		defer wg.Done()
-		agents, agentErr = fetchAllPaginated[Agent]("/v1/agent")
+		agents, agentTrunc, agentErr = fetchPaginatedUpTo[Agent](ctx, "/v1/agent", maxPaginatedEntities)
 	}()
 	wg.Wait()
-	if deviceErr != nil {
-		return "", fmt.Errorf("failed to list devices: %w", deviceErr)
+	if deviceErr != nil && agentErr != nil {
+		return "", fmt.Errorf("failed to list devices: %w; failed to list agents: %v",
+			withTokenPermissionHint(deviceErr, "device:read"), withTokenPermissionHint(agentErr, "agent:read"))
 	}
-	if agentErr != nil {
-		return "", fmt.Errorf("failed to list agents: %w", agentErr)
-	}
+	// One list failing must not read as "everything is healthy": keep the
+	// half that worked and say which half is missing.
+	var errs rollupErrors
+	errs.add("devices", "device:read", deviceErr)
+	errs.add("agents", "agent:read", agentErr)
 
 	now := time.Now().UTC()
 	entries := make([]healthEntry, 0, len(devices)+len(agents))
@@ -221,34 +227,95 @@ func handleOverviewHealth(args map[string]interface{}) (string, error) {
 		},
 		"entries": entries,
 	}
+	if deviceTrunc || agentTrunc {
+		out["truncated_note"] = fmt.Sprintf("Only the first %d devices and %d agents were checked.", maxPaginatedEntities, maxPaginatedEntities)
+	}
+	errs.apply(out)
 	return formatSingle(out, args, formatCompact)
 }
 
-// handleOverviewForClient: client + devices + agents + open alerts in one shot.
+// Caps for the per-client / per-device deep views. Counts are exact up to
+// the cap; past it the response says the list was truncated.
+const (
+	overviewMaxEntities = 1000
+	overviewMaxAlerts   = 200
+)
+
+// overviewAlertSummary is the compact alert row used by for_client /
+// for_device.
+func overviewAlertSummary(al Alert, includeDevice bool) map[string]interface{} {
+	row := map[string]interface{}{
+		"alert_id":   al.AlertID,
+		"alert_type": al.AlertType,
+		"priority":   al.Priority,
+		"category":   al.Category,
+		"created_at": al.CreatedAt,
+		"agent_id":   al.AgentID,
+	}
+	if includeDevice {
+		row["device_id"] = al.DeviceID
+	}
+	return row
+}
+
+// handleOverviewForClient: client + its devices + its agents + its open
+// alerts, each fetched with the API's client_id filter across every page.
+// Agents are listed by their own client_id, so agents of this client on a
+// multi-tenant Box are included and other clients' agents on this client's
+// Box are not.
 func handleOverviewForClient(args map[string]interface{}) (string, error) {
 	clientID, err := requireString(args, "client_id")
 	if err != nil {
 		return "", err
 	}
 
-	clientData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/client/%s", clientID), nil)
+	ctx := requestContextFor(args)
+	clientData, err := apiGetContext(ctx, "/v1/client/"+url.PathEscape(clientID))
 	if err != nil {
-		return "", err
+		return "", withTokenPermissionHint(err, "client:read")
 	}
 	var client Client
 	if err := json.Unmarshal(clientData, &client); err != nil {
 		return "", fmt.Errorf("parse client: %w", err)
 	}
 
-	devicesData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/device?client_id=%s&limit=50", clientID), nil)
-	if err != nil {
-		return "", err
-	}
-	var devices PaginatedResponse[Device]
-	_ = json.Unmarshal(devicesData, &devices)
+	byClient := url.Values{"client_id": {clientID}}.Encode()
+	var (
+		devices                                []Device
+		agents                                 []Agent
+		alerts                                 []Alert
+		devicesTrunc, agentsTrunc, alertsTrunc bool
+		devicesErr, agentsErr, alertsErr       error
+		wg                                     sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		devices, devicesTrunc, devicesErr = fetchPaginatedUpTo[Device](ctx, "/v1/device?"+byClient, overviewMaxEntities)
+	}()
+	go func() {
+		defer wg.Done()
+		agents, agentsTrunc, agentsErr = fetchPaginatedUpTo[Agent](ctx, "/v1/agent?"+byClient, overviewMaxEntities)
+	}()
+	go func() {
+		defer wg.Done()
+		// v1.53.0 alerts carry client_id (the agent's own client on a
+		// multi-tenant box, the tenant's client for SaaS), so filter
+		// server-side and walk every page.
+		alerts, alertsTrunc, alertsErr = fetchPaginatedUpTo[Alert](ctx, "/v1/alert?"+url.Values{
+			"resolved":  {"false"},
+			"client_id": {clientID},
+		}.Encode(), overviewMaxAlerts)
+	}()
+	wg.Wait()
 
-	deviceSummaries := make([]map[string]interface{}, 0, len(devices.Data))
-	for _, d := range devices.Data {
+	var errs rollupErrors
+	errs.add("devices", "device:read", devicesErr)
+	errs.add("agents", "agent:read", agentsErr)
+	errs.add("alerts", "alert:read", alertsErr)
+
+	deviceSummaries := make([]map[string]interface{}, 0, len(devices))
+	for _, d := range devices {
 		name := d.DisplayName
 		if name == "" {
 			name = d.Hostname
@@ -262,26 +329,21 @@ func handleOverviewForClient(args map[string]interface{}) (string, error) {
 		})
 	}
 
-	alertsData, _ := makeAPIRequest("GET", fmt.Sprintf("/v1/alert?resolved=false&limit=50"), nil)
-	var alerts PaginatedResponse[Alert]
-	_ = json.Unmarshal(alertsData, &alerts)
-	openAlerts := make([]map[string]interface{}, 0)
-	for _, al := range alerts.Data {
-		// Filter to alerts whose device belongs to this client.
-		if al.DeviceID == nil {
-			continue
-		}
-		for _, d := range devices.Data {
-			if d.DeviceID == *al.DeviceID {
-				openAlerts = append(openAlerts, map[string]interface{}{
-					"alert_id":   al.AlertID,
-					"alert_type": al.AlertType,
-					"created_at": al.CreatedAt,
-					"device_id":  *al.DeviceID,
-				})
-				break
-			}
-		}
+	agentSummaries := make([]map[string]interface{}, 0, len(agents))
+	for _, a := range agents {
+		agentSummaries = append(agentSummaries, map[string]interface{}{
+			"agent_id":     a.AgentID,
+			"name":         bestAgentName(a),
+			"hostname":     a.Hostname,
+			"device_id":    a.DeviceID,
+			"last_seen_at": a.LastSeenAt,
+			"os":           strings.TrimSpace(a.OS + " " + a.OSVersion),
+		})
+	}
+
+	openAlerts := make([]map[string]interface{}, 0, len(alerts))
+	for _, al := range alerts {
+		openAlerts = append(openAlerts, overviewAlertSummary(al, true))
 	}
 
 	out := map[string]interface{}{
@@ -291,64 +353,93 @@ func handleOverviewForClient(args map[string]interface{}) (string, error) {
 			"comments":  client.Comments,
 		},
 		"devices":     deviceSummaries,
+		"agents":      agentSummaries,
 		"open_alerts": openAlerts,
 		"counts": map[string]interface{}{
-			"devices":     len(devices.Data),
+			"devices":     len(devices),
+			"agents":      len(agents),
 			"open_alerts": len(openAlerts),
 		},
 	}
+	addTruncationNotes(out, map[string]bool{"devices": devicesTrunc, "agents": agentsTrunc, "open_alerts": alertsTrunc})
+	errs.apply(out)
 	return formatSingle(out, args, formatCompact)
 }
 
-// handleOverviewForDevice: device + agents + last 24h backups (count) + open alerts.
+// addTruncationNotes records which lists hit their cap, so a capped count
+// is never read as the whole account.
+func addTruncationNotes(out map[string]interface{}, truncated map[string]bool) {
+	lists := make([]string, 0, len(truncated))
+	for _, key := range []string{"devices", "agents", "open_alerts"} {
+		if truncated[key] {
+			lists = append(lists, key)
+		}
+	}
+	if len(lists) == 0 {
+		return
+	}
+	out["truncated"] = lists
+	out["truncated_note"] = fmt.Sprintf("Lists capped at %d entities (%d alerts); counts for %s are lower bounds. Use slide_devices / slide_agents / slide_alerts list with filters to page further.",
+		overviewMaxEntities, overviewMaxAlerts, strings.Join(lists, ", "))
+}
+
+// handleOverviewForDevice: device + the agents it hosts + its open alerts,
+// each list walked across every page.
 func handleOverviewForDevice(args map[string]interface{}) (string, error) {
 	deviceID, err := requireString(args, "device_id")
 	if err != nil {
 		return "", err
 	}
 
-	deviceData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/device/%s", deviceID), nil)
+	ctx := requestContextFor(args)
+	deviceData, err := apiGetContext(ctx, "/v1/device/"+url.PathEscape(deviceID))
 	if err != nil {
-		return "", err
+		return "", withTokenPermissionHint(err, "device:read")
 	}
 	var device Device
 	if err := json.Unmarshal(deviceData, &device); err != nil {
 		return "", fmt.Errorf("parse device: %w", err)
 	}
 
-	agentsData, err := makeAPIRequest("GET", fmt.Sprintf("/v1/agent?device_id=%s&limit=50", deviceID), nil)
-	if err != nil {
-		return "", err
-	}
-	var agents PaginatedResponse[Agent]
-	_ = json.Unmarshal(agentsData, &agents)
+	var (
+		agents                   []Agent
+		alerts                   []Alert
+		agentsTrunc, alertsTrunc bool
+		agentsErr, alertsErr     error
+		wg                       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		agents, agentsTrunc, agentsErr = fetchPaginatedUpTo[Agent](ctx, "/v1/agent?"+url.Values{"device_id": {deviceID}}.Encode(), overviewMaxEntities)
+	}()
+	go func() {
+		defer wg.Done()
+		alerts, alertsTrunc, alertsErr = fetchPaginatedUpTo[Alert](ctx, "/v1/alert?"+url.Values{
+			"device_id": {deviceID},
+			"resolved":  {"false"},
+		}.Encode(), overviewMaxAlerts)
+	}()
+	wg.Wait()
 
-	agentSummaries := make([]map[string]interface{}, 0, len(agents.Data))
-	for _, a := range agents.Data {
-		name := a.DisplayName
-		if name == "" {
-			name = a.Hostname
-		}
+	var errs rollupErrors
+	errs.add("agents", "agent:read", agentsErr)
+	errs.add("alerts", "alert:read", alertsErr)
+
+	agentSummaries := make([]map[string]interface{}, 0, len(agents))
+	for _, a := range agents {
 		agentSummaries = append(agentSummaries, map[string]interface{}{
 			"agent_id":     a.AgentID,
-			"name":         name,
+			"name":         bestAgentName(a),
 			"hostname":     a.Hostname,
 			"last_seen_at": a.LastSeenAt,
 			"os":           strings.TrimSpace(a.OS + " " + a.OSVersion),
 		})
 	}
 
-	alertsData, _ := makeAPIRequest("GET", fmt.Sprintf("/v1/alert?device_id=%s&resolved=false&limit=50", deviceID), nil)
-	var alerts PaginatedResponse[Alert]
-	_ = json.Unmarshal(alertsData, &alerts)
-	openAlerts := make([]map[string]interface{}, 0, len(alerts.Data))
-	for _, al := range alerts.Data {
-		openAlerts = append(openAlerts, map[string]interface{}{
-			"alert_id":   al.AlertID,
-			"alert_type": al.AlertType,
-			"created_at": al.CreatedAt,
-			"agent_id":   al.AgentID,
-		})
+	openAlerts := make([]map[string]interface{}, 0, len(alerts))
+	for _, al := range alerts {
+		openAlerts = append(openAlerts, overviewAlertSummary(al, false))
 	}
 
 	out := map[string]interface{}{
@@ -363,9 +454,11 @@ func handleOverviewForDevice(args map[string]interface{}) (string, error) {
 		"agents":      agentSummaries,
 		"open_alerts": openAlerts,
 		"counts": map[string]interface{}{
-			"agents":      len(agents.Data),
+			"agents":      len(agents),
 			"open_alerts": len(openAlerts),
 		},
 	}
+	addTruncationNotes(out, map[string]bool{"agents": agentsTrunc, "open_alerts": alertsTrunc})
+	errs.apply(out)
 	return formatSingle(out, args, formatCompact)
 }

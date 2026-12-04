@@ -779,6 +779,28 @@ func TestTriggerVocabularyCoverage(t *testing.T) {
 		"push it back to the server",
 		// Help / discoverability
 		"name_hint",
+		// SaaS Backup (Microsoft 365) - slide_saas
+		"saas backup",
+		"microsoft 365",
+		"m365",
+		"mailbox",
+		"onedrive",
+		"sharepoint",
+		"recovery point",
+		// v1.53.0: reports, billing, alert catalog
+		"client report",
+		"scheduled report",
+		"invoice",
+		"billing",
+		"subscription",
+		"license",
+		"alert type",
+		// v1.53.0 agentless / NAS protection (slide_agents)
+		"hyper-v",
+		"hypervisor",
+		"agentless",
+		"nas backup",
+		"smb share",
 	}
 
 	missing := []string{}

@@ -13,6 +13,7 @@ import (
 type bundleManifest struct {
 	ManifestVersion  string `json:"manifest_version"`
 	Name             string `json:"name"`
+	DisplayName      string `json:"display_name"`
 	Version          string `json:"version"`
 	Support          string `json:"support"`
 	ToolsGenerated   bool   `json:"tools_generated"`
@@ -50,6 +51,9 @@ func TestDistributionManifestMatchesServer(t *testing.T) {
 	}
 	if manifest.Name != ServerName || manifest.Version != Version {
 		t.Errorf("manifest identity=%s@%s, server=%s@%s", manifest.Name, manifest.Version, ServerName, Version)
+	}
+	if manifest.DisplayName != serverDisplayName {
+		t.Errorf("manifest display_name=%q, serverInfo.title=%q", manifest.DisplayName, serverDisplayName)
 	}
 	if !strings.Contains(manifest.Support, "github.com/amcchord/slideMCP") {
 		t.Errorf("manifest support points at the wrong repository: %q", manifest.Support)

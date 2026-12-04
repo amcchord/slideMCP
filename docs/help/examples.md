@@ -33,11 +33,24 @@ table when the user is vague.
 - "Export this snapshot as a VHDX." -> `slide_recovery operation=export_image snapshot_id=... device_id=... image_type=vhdx`
 - "Set up a DR network so the VM can reach the internet." -> `slide_recovery operation=create_network type=standard internet=true ...`
 
+## Microsoft 365 (SaaS Backup)
+
+- "Which Microsoft 365 tenants do we back up?" -> `slide_saas operation=list_tenants`
+- "Recover Bob's deleted email about the Q3 contract." -> `slide_saas operation=search name_hint=Bob application_type=exchange query="Q3 contract"`, then `create_download_link` or `restore_to_cloud`
+- "Give me a download link for the Finance site's Budget folder from yesterday." -> `slide_saas operation=list_snapshots name_hint=Finance`, `browse`, then `create_download_link`
+- "Back up Alice's mailbox now." -> `slide_saas operation=start_backup name_hint=alice`
+
+## Hyper-V and NAS protection
+
+- "Protect the VMs on our Hyper-V host." -> `slide_agents operation=list_hypervisor_capable_agents`, `connect_hypervisor`, `list_hypervisor_vms`, then `protect_vm` (billable - confirm first)
+- "Back up the finance NAS share." -> `slide_agents operation=create_nas device_id=... nas_unc_path=\\\\nas01\\finance ...` (billable - confirm first)
+
 ## Alerts and triage
 
 - "What unresolved alerts do I have? Sort worst first." -> `slide_alerts operation=triage`
 - "Is my Slide storage almost full anywhere?" -> `slide_alerts operation=triage` (look for `device_storage_space_*`)
 - "Mark this alert resolved." -> `slide_alerts operation=update alert_id=... resolved=true`
+- "What alert types can Slide raise?" -> `slide_alerts operation=list_types`
 
 ## Audit and compliance
 
@@ -45,10 +58,17 @@ table when the user is vague.
 - "Who deleted that snapshot?" -> `slide_audit operation=list audit_action_name=snapshot_deleted`
 - "Show me every action on agent X." -> `slide_audit operation=list audit_resource_type_name=agent` (then filter by resource_id)
 
-## Admin
+## Client reports
+
+- "Set up a monthly backup report for ACME." -> `slide_clients operation=create_report name_hint=ACME ...`, then `set_report_schedule`
+- "Send ACME's report now." -> `slide_clients operation=send_report report_id=...` (emails the client - confirm first)
+
+## Admin and billing
 
 - "List my Slide users." -> `slide_admin operation=list_users`
 - "Change the account-level alert email addresses." -> `slide_admin operation=update_account alert_emails=[...]`
+- "How many Slide licenses do we have?" -> `slide_admin operation=list_subscriptions`
+- "Download last month's invoice." -> `slide_admin operation=list_invoices`, then `get_invoice_pdf invoice_id=...` (saved locally; returns the file path)
 
 ## When in doubt
 

@@ -6,7 +6,7 @@
 # amd64) and is selected at runtime via the manifest's platform_overrides.
 
 BINARY_NAME = slide-mcp-server
-VERSION     = v5.1.0
+VERSION     = v5.2.0
 BUILD_DIR   = build
 DXT_STAGE   = $(BUILD_DIR)/dxt-stage
 MCPB_FILE   = $(BUILD_DIR)/$(BINARY_NAME).mcpb
@@ -15,8 +15,10 @@ MCPB_FILE   = $(BUILD_DIR)/$(BINARY_NAME).mcpb
 DEVELOPER_ID     ?= ""
 KEYCHAIN_PROFILE ?= ""
 
-# Build flags
-LDFLAGS = -ldflags "-s -w"
+# Build flags. -trimpath keeps the builder's absolute source paths (home
+# directory, worktree layout) out of shipped binaries and makes builds
+# reproducible across machines.
+LDFLAGS = -trimpath -ldflags "-s -w"
 
 # Per-platform binary paths
 BIN_DARWIN_AMD64    = $(BUILD_DIR)/$(BINARY_NAME)-darwin-amd64
@@ -34,7 +36,9 @@ all: build
 # Per-platform builds (file targets so they are only rebuilt when sources change)
 # -----------------------------------------------------------------------------
 
-GO_SOURCES := $(shell find . -name '*.go' -not -path './build/*' -not -path './Installer/*')
+# Prune nested checkouts and build output: linked worktrees live under
+# worktrees/ and must not make this checkout's binaries look stale.
+GO_SOURCES := $(shell find . \( -path ./worktrees -o -path ./build -o -path ./release -o -path ./Installer -o -path ./.git \) -prune -o -name '*.go' -print) go.mod go.sum
 
 $(BIN_DARWIN_AMD64): $(GO_SOURCES)
 	@mkdir -p $(BUILD_DIR)
@@ -71,7 +75,7 @@ $(BIN_WINDOWS_AMD64): $(GO_SOURCES)
 .PHONY: build
 build:
 	@mkdir -p $(BUILD_DIR)
-	go build -o $(BUILD_DIR)/$(BINARY_NAME) .
+	go build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) .
 
 .PHONY: build-universal-darwin
 build-universal-darwin: $(BIN_DARWIN_UNIVERSAL)
@@ -226,7 +230,7 @@ doctor:
 	go vet ./...
 	@echo "--- go build (current platform) ---"
 	@mkdir -p $(BUILD_DIR)
-	go build -o $(BUILD_DIR)/$(BINARY_NAME) .
+	go build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) .
 	@echo "--- code signing readiness (informational; non-fatal) ---"
 	@./scripts/setup-signing.sh --check || echo "(signing not set up; OK for dev iteration)"
 	@echo "doctor: ok"
@@ -245,6 +249,23 @@ test:
 test-short:
 	go test -short ./...
 
+# Static analysis + vulnerability scan, pinned to the versions CI runs.
+STATICCHECK_VERSION = v0.8.2
+GOVULNCHECK_VERSION = v1.10.0
+
+.PHONY: lint
+lint:
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+
+.PHONY: vulncheck
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Regenerate permissions_gen.go after refreshing docs/openapi.json.
+.PHONY: generate
+generate:
+	go generate ./...
+
 .PHONY: clean
 clean:
 	rm -rf $(BUILD_DIR)
@@ -254,24 +275,32 @@ run:
 	go run .
 
 # -----------------------------------------------------------------------------
-# Local install helpers (for users not using the .mcpb path)
+# Local install helpers (for users not using the .mcpb path). All of them go
+# through `slide-mcp-server setup`, the one code path that registers Slide
+# with an app. Pass setup flags with SETUP_ARGS, e.g. SETUP_ARGS=--dry-run.
 # -----------------------------------------------------------------------------
 
 .PHONY: install
 install: build
 	sudo cp $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/
 
+# Interactive wizard: finds Claude Code / Codex / Cursor / VS Code / Windsurf
+# and connects every app you pick.
+.PHONY: setup
+setup: build
+	./$(BUILD_DIR)/$(BINARY_NAME) setup $(SETUP_ARGS)
+
 .PHONY: install-claude-code
 install-claude-code: build
-	./scripts/install-claude-code.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-claude-code.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 .PHONY: install-claude-desktop
 install-claude-desktop: build
-	./scripts/install-claude-desktop.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-claude-desktop.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 .PHONY: install-codex
 install-codex: build
-	./scripts/install-codex.sh $(BUILD_DIR)/$(BINARY_NAME)
+	./scripts/install-codex.sh $(BUILD_DIR)/$(BINARY_NAME) $(SETUP_ARGS)
 
 # -----------------------------------------------------------------------------
 # Release packaging
@@ -322,11 +351,13 @@ help:
 	@echo "  doctor-signing              Read-only check: keychain identity + notarytool profile"
 	@echo "  (first-time setup)          ./scripts/setup-signing.sh"
 	@echo ""
-	@echo "Local install helpers (non-.mcpb users):"
+	@echo "Local install helpers (non-.mcpb users; all run 'slide-mcp-server setup'):"
 	@echo "  install                       Copy binary to /usr/local/bin"
-	@echo "  install-claude-code           claude mcp add slide ..."
-	@echo "  install-claude-desktop        Merge into claude_desktop_config.json"
-	@echo "  install-codex                 codex mcp add slide ..."
+	@echo "  setup                         Interactive wizard: connect every app you pick"
+	@echo "  install-claude-code           setup --hosts claude-code --yes"
+	@echo "  install-claude-desktop        Show the one-click .mcpb install steps"
+	@echo "  install-codex                 setup --hosts codex --yes"
+	@echo "  (add SETUP_ARGS=--dry-run to preview any of them)"
 	@echo ""
 	@echo "Release:"
 	@echo "  release                Build and verify all assets + unsigned .mcpb"
@@ -336,6 +367,8 @@ help:
 	@echo "Dev:"
 	@echo "  setup-dev / doctor     Bootstrap a fresh dev box, sanity check"
 	@echo "  deps / test / clean    Standard targets"
+	@echo "  lint / vulncheck       staticcheck + govulncheck (pinned, same as CI)"
+	@echo "  generate               Regenerate permissions_gen.go from docs/openapi.json"
 	@echo "  run                    Run the server locally (go run .)"
 	@echo ""
 	@echo "Code signing usage:"

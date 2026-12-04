@@ -107,8 +107,13 @@ run_one_shot() {
         if [ -n "$accept_error_substr" ] && echo "$out" | grep -q "$accept_error_substr"; then
             echo -e "${GREEN}PASS${NC} (expected error: $accept_error_substr)"
             PASSED=$((PASSED + 1))
-        elif echo "$out" | grep -q 'API error 401\|err_unauthorized'; then
-            echo -e "${YELLOW}SKIP${NC} (API auth failed - stale SLIDE_API_KEY)"
+        elif echo "$out" | grep -q 'err_unauthorized\|-\\u003e 401'; then
+            # 401 on one endpoint while others pass means the token's user
+            # role lacks that endpoint's permission, not a stale token.
+            echo -e "${YELLOW}SKIP${NC} (HTTP 401: token rejected for this endpoint - expired/invalid, or its role lacks the permission)"
+            SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
+        elif echo "$out" | grep -q 'err_insufficient_permissions'; then
+            echo -e "${YELLOW}SKIP${NC} (HTTP 403: token lacks this endpoint's permission)"
             SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
         else
             local snippet
@@ -126,6 +131,8 @@ run_one_shot() {
 echo -e "${BLUE}Core list operations${NC}"
 run_one_shot "slide_devices list"           "slide_devices"   '{"operation":"list","limit":3}'
 run_one_shot "slide_agents list"            "slide_agents"    '{"operation":"list","limit":3}'
+run_one_shot "slide_agents list_hypervisors"       "slide_agents" '{"operation":"list_hypervisors","limit":3}'
+run_one_shot "slide_agents hypervisor_capable"     "slide_agents" '{"operation":"list_hypervisor_capable_agents","limit":3}'
 run_one_shot "slide_backups list"           "slide_backups"   '{"operation":"list","limit":3}'
 run_one_shot "slide_snapshots list"         "slide_snapshots" '{"operation":"list","limit":3}'
 run_one_shot "slide_alerts list"            "slide_alerts"    '{"operation":"list","limit":3}'
@@ -143,6 +150,20 @@ run_one_shot "slide_audit recent"           "slide_audit"     '{"operation":"rec
 run_one_shot "slide_audit actions"          "slide_audit"     '{"operation":"actions","limit":5}'
 run_one_shot "slide_alerts triage"          "slide_alerts"    '{"operation":"triage"}'
 run_one_shot "slide_files restores"         "slide_files"     '{"operation":"list_restores","limit":3}'
+
+echo
+echo -e "${BLUE}SaaS Backup (Microsoft 365)${NC}"
+run_one_shot "slide_saas list_tenants"      "slide_saas"      '{"operation":"list_tenants","limit":3}'
+run_one_shot "slide_saas list_resources"    "slide_saas"      '{"operation":"list_resources","limit":3}'
+run_one_shot "slide_saas list_backups"      "slide_saas"      '{"operation":"list_backups","limit":3}'
+run_one_shot "slide_saas list_restores"     "slide_saas"      '{"operation":"list_restores","limit":3}'
+run_one_shot "slide_saas browse missing"    "slide_saas"      '{"operation":"browse"}'                                "application_id is required"
+echo -e "${BLUE}v1.53 reports / billing / alert types (read-only)${NC}"
+# Scoped tokens may lack report:read / billing:read; a 403 naming the
+# missing permission is an acceptable outcome for these probes.
+run_one_shot "slide_clients list_reports"     "slide_clients"  '{"operation":"list_reports","limit":3}'        'err_insufficient_permissions'
+run_one_shot "slide_admin list_subscriptions" "slide_admin"    '{"operation":"list_subscriptions","limit":3}'  'err_insufficient_permissions'
+run_one_shot "slide_alerts list_types"        "slide_alerts"   '{"operation":"list_types"}'
 
 echo
 echo -e "${BLUE}v5 help / discovery surface${NC}"
@@ -163,6 +184,7 @@ run_one_shot "slide_backups recent by name"        "slide_backups"  '{"operation
 echo
 echo -e "${BLUE}Validation paths (expected errors)${NC}"
 run_one_shot "slide_agents missing arg"     "slide_agents"   '{"operation":"get"}'                                  "agent_id is required"
+run_one_shot "slide_agents hypervisor missing" "slide_agents" '{"operation":"list_hypervisor_vms"}'                  "hypervisor_id is required"
 run_one_shot "slide_devices missing arg"    "slide_devices"  '{"operation":"get_network"}'                          "device_id is required"
 run_one_shot "slide_snapshots missing arg"  "slide_snapshots" '{"operation":"get_service_verification"}'            "snapshot_id is required"
 run_one_shot "slide_admin avatar missing"   "slide_admin"    '{"operation":"get_user_avatar"}'                      "user_id is required"
@@ -173,6 +195,8 @@ run_one_shot "did-you-mean for typo'd op"   "slide_files"    '{"operation":"sear
 
 echo
 echo -e "${BLUE}MCP stdio handshake${NC}"
+# Here-strings, not `echo | grep -q`: the handshake output is >64 KiB, and
+# under pipefail grep -q exiting early SIGPIPEs echo and fails the check.
 TOTAL=$((TOTAL + 1))
 HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
@@ -183,16 +207,19 @@ HANDSHAKE_OUT=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}' \
     | "$SERVER_BINARY" 2>/dev/null || true)
 
-if echo "$HANDSHAKE_OUT" | grep -q 'slide-mcp-server' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_help' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_overview' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_files' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide_audit' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide://overview/inventory' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.welcome' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.daily-status' \
-   && echo "$HANDSHAKE_OUT" | grep -q 'slide.restore-file'; then
+# Here-strings, not `echo | grep -q`: with pipefail, grep -q exiting on an
+# early match SIGPIPEs echo once the handshake exceeds the 64 KiB pipe buffer.
+if grep -q 'slide-mcp-server' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_help' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_overview' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_files' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_audit' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide_saas' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide://overview/inventory' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.welcome' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.daily-status' <<<"$HANDSHAKE_OUT" \
+   && grep -q 'slide.restore-file' <<<"$HANDSHAKE_OUT"; then
     echo -e "  initialize/tools/list/resources/list/templates/prompts ${GREEN}PASS${NC}"
     PASSED=$((PASSED + 1))
 else
@@ -205,11 +232,15 @@ echo
 echo -e "${BLUE}--doctor self-check${NC}"
 TOTAL=$((TOTAL + 1))
 DOCTOR_OUT=$("$SERVER_BINARY" --doctor 2>&1 || true)
-if echo "$DOCTOR_OUT" | grep -q 'All checks passed'; then
-    echo -e "  --doctor ${GREEN}PASS${NC}"
+if grep -q 'checks passed' <<<"$DOCTOR_OUT"; then
+    if grep -q '^\[WARN' <<<"$DOCTOR_OUT"; then
+        echo -e "  --doctor ${GREEN}PASS${NC} (with warnings: $(grep -c '^\[WARN' <<<"$DOCTOR_OUT") permission(s) not granted to this token)"
+    else
+        echo -e "  --doctor ${GREEN}PASS${NC}"
+    fi
     PASSED=$((PASSED + 1))
-elif echo "$DOCTOR_OUT" | grep -q 'Authentication.*FAIL\|err_unauthorized'; then
-    echo -e "  --doctor ${YELLOW}SKIP${NC} (API auth failed - stale SLIDE_API_KEY)"
+elif grep -q 'FAIL \] Authentication' <<<"$DOCTOR_OUT"; then
+    echo -e "  --doctor ${YELLOW}SKIP${NC} (token rejected on every probe - invalid, revoked, or expired)"
     SKIPPED_AUTH=$((SKIPPED_AUTH + 1))
 else
     echo -e "  --doctor ${RED}FAIL${NC}"
@@ -235,7 +266,7 @@ echo -e "${BLUE}=================================${NC}"
 echo "Total:    $TOTAL"
 echo -e "Passed:   ${GREEN}$PASSED${NC}"
 echo -e "Failed:   ${RED}$FAILED${NC}"
-echo -e "Skipped:  ${YELLOW}$SKIPPED_AUTH${NC} (live tests skipped due to API auth failure)"
+echo -e "Skipped:  ${YELLOW}$SKIPPED_AUTH${NC} (live tests skipped on HTTP 401/403)"
 if [ "$FAILED" -gt 0 ]; then
     echo
     echo "Failures:"
@@ -246,7 +277,8 @@ if [ "$FAILED" -gt 0 ]; then
 fi
 if [ "$SKIPPED_AUTH" -gt 0 ]; then
     echo
-    echo -e "${YELLOW}Note: $SKIPPED_AUTH live tests were skipped because SLIDE_API_KEY appears stale.${NC}"
-    echo -e "${YELLOW}Update .env with a working token and re-run for full coverage.${NC}"
+    echo -e "${YELLOW}Note: $SKIPPED_AUTH live test(s) were skipped because Slide answered 401/403 for those endpoints.${NC}"
+    echo -e "${YELLOW}If most live tests passed, the token is valid but lacks (or its user role lacks) those permissions;${NC}"
+    echo -e "${YELLOW}if all of them were skipped, the token is invalid or expired. Run --doctor for per-permission results.${NC}"
 fi
 echo -e "${GREEN}smoke test passed${NC}"
